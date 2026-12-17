@@ -46,16 +46,10 @@ class Transcriber:
                  find=find_whisper, model_exists=lambda path: Path(path).is_file(), start_worker=True):
         self.host_id, self.bus_factory, self.clock = host_id, bus_factory, clock
         self.enabled = voice.get("enabled", True)
-        model = voice.get("model") or str(DEFAULT_MODEL)
-        binary = find(voice.get("whisper"))
-        self.problem = None
-        if self.enabled and not binary:
-            self.problem = availability(None, model)
-        elif self.enabled and not model_exists(model):
-            self.problem = availability(binary, "")  # "" is never a file: the missing-model message
-        self.whisper = None if not self.enabled or self.problem else whisper_factory(
-            binary, model, voice.get("language") or DEFAULT_LANGUAGE, voice.get("prompt") or DEFAULT_PROMPT)
-        self.model_name, self.rank = Path(model).stem, model_rank(model)
+        self.voice, self.whisper_factory, self.find, self.model_exists = voice, whisper_factory, find, model_exists
+        self.start_worker = start_worker
+        self.model = voice.get("model") or str(DEFAULT_MODEL)
+        self.model_name, self.rank = Path(self.model).stem, model_rank(self.model)
         self.score: int | None = None
         self.benchmarking = False
         self.bus, self.retry_at, self.down = None, 0.0, False
@@ -63,9 +57,30 @@ class Transcriber:
         self.assembler = Assembler(clock)
         self.work: queue.Queue = queue.Queue()
         self.worker = None
-        if start_worker and self.whisper is not None:
-            self.worker = threading.Thread(target=self._run, daemon=True, name="psv-transcriber")
-            self.worker.start()
+        self.whisper, self.problem, self.check_at = None, None, 0.0
+        if self.enabled:
+            self._check()
+
+    def _check(self) -> None:
+        """Set whisper up once its binary and model exist; until then, look again every RETRY_S.
+
+        whisper-cli may be installed, or the model downloaded, while this manager runs: a manager
+        shared by several windows outlives any one window's reconnect.
+        """
+        binary = self.find(self.voice.get("whisper"))
+        if not binary:
+            self.problem = availability(None, self.model)
+        elif not self.model_exists(self.model):
+            self.problem = availability(binary, "")  # "" is never a file: the missing-model message
+        else:
+            self.problem = None
+            self.whisper = self.whisper_factory(binary, self.model, self.voice.get("language") or DEFAULT_LANGUAGE,
+                                                self.voice.get("prompt") or DEFAULT_PROMPT)
+            if self.start_worker:
+                self.worker = threading.Thread(target=self._run, daemon=True, name="psv-transcriber")
+                self.worker.start()
+            return
+        self.check_at = self.clock() + self.RETRY_S
 
     # ---- worker ----
 
@@ -127,6 +142,8 @@ class Transcriber:
 
     def poll(self) -> None:
         """Connect when due, announce, and handle what arrived; never blocks for long."""
+        if self.enabled and self.whisper is None and self.clock() >= self.check_at:
+            self._check()
         if not self._usable():
             return
         if self.score is None:

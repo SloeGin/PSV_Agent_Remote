@@ -110,6 +110,37 @@ def test_model_missing_is_unavailable():
     assert bus.published == [] and "Download Voice Model" in t.state()["message"]
 
 
+def test_model_downloaded_while_running_becomes_available():
+    clock, present = Clock(), {"model": False}
+    t = Transcriber(Config(), "h1", VOICE, lambda will=None: FakeBus(), whisper_factory=FakeWhisper(), clock=clock,
+                    find=lambda c: "/bin/w", model_exists=lambda p: present["model"], start_worker=False)
+    present["model"] = True
+    start(t)
+    assert t.state()["state"] == "unavailable"  # not looked at again before RETRY_S
+    clock.t += Transcriber.RETRY_S
+    start(t)
+    assert t.state() == {"state": "active", "message": "this computer transcribes", "leader": "h1"}
+
+
+def test_whisper_installed_while_running_becomes_available():
+    clock, found = Clock(), {"path": None}
+    t = Transcriber(Config(), "h1", VOICE, lambda will=None: FakeBus(), whisper_factory=FakeWhisper(), clock=clock,
+                    find=lambda c: found["path"], model_exists=lambda p: True, start_worker=False)
+    assert "whisper-cli" in t.state()["message"]
+    found["path"] = "/home/u/.local/bin/whisper-cli"
+    clock.t += Transcriber.RETRY_S
+    start(t)
+    assert t.state()["state"] == "active"
+
+
+def test_benchmark_failure_is_not_retried():
+    t, bus = make(whisper=FakeWhisper(fail="Transcription failed"))
+    start(t)
+    t.clock.t += Transcriber.RETRY_S * 10
+    start(t)
+    assert "Transcription failed" in t.state()["message"]
+
+
 def test_benchmark_failure_is_unavailable():
     t, bus = make(whisper=FakeWhisper(fail="Transcription failed"))
     start(t)
