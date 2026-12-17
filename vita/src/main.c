@@ -6,6 +6,7 @@
 #include <psp2/kernel/rng.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/power.h>
+#include <psp2/rtc.h>
 #include <psp2/system_param.h>
 #include <psp2/touch.h>
 #include <stdio.h>
@@ -38,6 +39,23 @@
 #define RESPONSE_BYTES 8192
 
 static uint64_t now_ms(void) { return sceKernelGetProcessTimeWide() / 1000; }
+
+/* Unix time from the Vita's clock (UTC ticks in µs since 0001-01-01); 0 if unavailable. */
+static int64_t wall_s(void) {
+    SceRtcTick tick;
+    if (sceRtcGetCurrentTick(&tick) < 0) return 0;
+    int64_t s = (int64_t)(tick.tick / 1000000) - 62135596800LL;
+    return s > 0 ? s : 0;
+}
+
+/* Delete a session's retained status and turn from the broker. */
+static void clear_session(const char *sid) {
+    char topic[160];
+    snprintf(topic, sizeof topic, "claude/session/%s/status", sid);
+    net_publish(topic, "", 0, 0, 1);
+    snprintf(topic, sizeof topic, "claude/session/%s/turn", sid);
+    net_publish(topic, "", 0, 0, 1);
+}
 
 static InputFrame read_input(uint64_t now) {
     InputFrame f;
@@ -286,6 +304,7 @@ static void run_reply_act(App *app, Session *s, const ReplyAct *a, uint64_t now)
 
 static void handle_messages(App *app, uint64_t now) {
     InMsg msg;
+    app->model.wall_s = wall_s();
     while (net_pop(&msg)) {
         char sid[64], rid[24], host[64];
         unsigned ev = 0;
@@ -305,18 +324,21 @@ static void handle_messages(App *app, uint64_t now) {
             if (msg.len == 0) ev = model_on_status(&app->model, sid, NULL, now);
             else if (protocol_parse_status((const char *)msg.payload, msg.len, &st))
                 ev = model_on_status(&app->model, sid, &st, now);
+            if (ev & MEV_STALE) clear_session(sid); /* its session ended without clearing it */
         } else if (kind == TOPIC_REQUEST) {
             Request rq;
             memset(&rq, 0, sizeof rq);
             if (msg.len == 0) ev = model_on_request(&app->model, sid, rid, NULL, now);
             else if (protocol_parse_request((const char *)msg.payload, msg.len, &rq))
                 ev = model_on_request(&app->model, sid, rid, &rq, now);
+            if (ev & MEV_STALE) net_publish(msg.topic, "", 0, 0, 1);
         } else if (kind == TOPIC_TURN) {
             TurnItem *items = NULL;
             int n = 0;
-            if (msg.len == 0) model_on_turn(&app->model, sid, NULL, 0, now);
-            else if (protocol_parse_turn((const char *)msg.payload, msg.len, &items, &n))
-                model_on_turn(&app->model, sid, items, n, now);
+            int64_t ts = 0;
+            if (msg.len == 0) model_on_turn(&app->model, sid, NULL, 0, 0, now);
+            else if (protocol_parse_turn((const char *)msg.payload, msg.len, &items, &n, &ts))
+                model_on_turn(&app->model, sid, items, n, ts, now);
         } else if (kind == TOPIC_REPLY_STATE) {
             char id[24], state[16];
             Session *s = model_find(&app->model, sid);
@@ -526,13 +548,7 @@ static void handle_list_actions(App *app, const Actions *in, uint64_t now) {
         else if (h.kind == HIT_DIALOG && app->list.confirming) app->list.confirm_sel = h.index, a->confirm = true;
     }
     char sid[64] = "";
-    if (list_handle(&app->list, &app->model, a, now, sid) == LIST_REMOVED) {
-        char topic[160];
-        snprintf(topic, sizeof topic, "claude/session/%s/status", sid);
-        net_publish(topic, "", 0, 0, 1);
-        snprintf(topic, sizeof topic, "claude/session/%s/turn", sid);
-        net_publish(topic, "", 0, 0, 1);
-    }
+    if (list_handle(&app->list, &app->model, a, now, sid) == LIST_REMOVED) clear_session(sid);
 }
 
 /* Returns true when the user chose "Exit Agent Remote". */

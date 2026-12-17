@@ -94,8 +94,8 @@ static void session(Model *m, const char *sid, const char *status) {
                        "{\"k\":\"assistant\",\"t\":\"# Heading\\n\\nordinary `inline` **strong**\"}]}";
     TurnItem *items;
     int n;
-    CHECK(protocol_parse_turn(turn, strlen(turn), &items, &n));
-    model_on_turn(m, sid, items, n, 0);
+    CHECK(protocol_parse_turn(turn, strlen(turn), &items, &n, NULL));
+    model_on_turn(m, sid, items, n, 0, 0);
 }
 
 static void t_theme_switch_preserves_semantic_colors_and_body(void) {

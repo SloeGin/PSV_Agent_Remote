@@ -139,7 +139,7 @@ static void t_turn(void) {
                     "{\"k\":\"tool\",\"n\":\"Read\",\"t\":\"ui.c\"},{\"k\":\"bogus\",\"t\":\"x\"},{\"k\":\"note\",\"t\":\"…\"}],\"ts\":1}";
     TurnItem *items = NULL;
     int n = 0;
-    CHECK(protocol_parse_turn(j, strlen(j), &items, &n));
+    CHECK(protocol_parse_turn(j, strlen(j), &items, &n, NULL));
     CHECK(n == 4);
     CHECK(items[0].kind == TURN_YOU);
     CHECK_STR(items[0].text, "做个提问页");
@@ -147,8 +147,33 @@ static void t_turn(void) {
     CHECK_STR(items[2].tool, "Read");
     CHECK(items[3].kind == TURN_NOTE);
     turn_free(items, n);
-    CHECK(!protocol_parse_turn("{\"items\":3}", 11, &items, &n));
-    CHECK(!protocol_parse_turn("[", 1, &items, &n));
+    CHECK(!protocol_parse_turn("{\"items\":3}", 11, &items, &n, NULL));
+    CHECK(!protocol_parse_turn("[", 1, &items, &n, NULL));
+}
+
+static void t_ts(void) {
+    static StatusMsg s;
+    const char *a = "{\"state\":\"idle\",\"ts\":1765000000}";
+    CHECK(protocol_parse_status(a, strlen(a), &s) && s.ts == 1765000000);
+    const char *b = "{\"state\":\"idle\"}";
+    CHECK(protocol_parse_status(b, strlen(b), &s) && s.ts == 0);
+    const char *c = "{\"state\":\"idle\",\"ts\":\"soon\"}";
+    CHECK(protocol_parse_status(c, strlen(c), &s) && s.ts == 0);
+    const char *d = "{\"state\":\"idle\",\"ts\":-5}";
+    CHECK(protocol_parse_status(d, strlen(d), &s) && s.ts == 0);
+
+    TurnItem *items = NULL;
+    int n = 0;
+    int64_t ts = -1;
+    const char *t = "{\"items\":[],\"ts\":1765000001}";
+    CHECK(protocol_parse_turn(t, strlen(t), &items, &n, &ts) && ts == 1765000001);
+    turn_free(items, n);
+
+    Request r;
+    memset(&r, 0, sizeof r);
+    const char *q = "{\"rid\":\"r1\",\"title\":\"t\",\"body\":\"b\",\"ts\":1765000002}";
+    CHECK(protocol_parse_request(q, strlen(q), &r) && r.ts == 1765000002);
+    request_free(&r);
 }
 
 static void t_question_request(void) {
@@ -285,6 +310,7 @@ static void t_build_reply_max(void) {
 }
 
 int main(void) {
+    RUN(t_ts);
     RUN(t_build_voice_end);
     RUN(t_parse_voice);
     RUN(t_topic_kind_voice);

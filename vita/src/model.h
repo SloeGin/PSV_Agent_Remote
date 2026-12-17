@@ -50,6 +50,7 @@ typedef struct {
     int n_questions;
     int timeout_s;
     uint64_t recv_ms;
+    int64_t ts; /* sender's Unix time in seconds, 0 if unknown */
     char sent_choice[16]; /* approval choice, "answers" or "mac" once sent */
     /* question flow: step == n_questions is the review page */
     int step;
@@ -70,6 +71,7 @@ typedef struct {
     char project[64];
     char cwd[160];
     char summary[SUMMARY_BYTES];
+    int64_t ts; /* sender's Unix time in seconds, 0 if unknown */
 } StatusMsg;
 
 typedef enum { TURN_YOU, TURN_ASSISTANT, TURN_TOOL, TURN_NOTE } TurnKind;
@@ -90,7 +92,12 @@ void turn_free(TurnItem *items, int n);
 #define LOCKOUT_MS 500
 #define HIDE_AFTER_MS (12ULL * 3600 * 1000)
 
-enum { MEV_NEW_REQUEST = 1, MEV_IDLE = 2, MEV_WAITING = 4 }; /* WAITING: a session started waiting on a decision */
+/* WAITING: a session started waiting on a decision. STALE: the message was older than
+ * HIDE_AFTER_MS and was dropped; its retained copy on the broker can be cleared. */
+enum { MEV_NEW_REQUEST = 1, MEV_IDLE = 2, MEV_WAITING = 4, MEV_STALE = 8 };
+
+/* Times in ms are on the caller's monotonic clock and may be backdated past zero by a
+ * message's age, so they are only ever compared as differences from now (mod 2^64). */
 
 typedef struct {
     char sid[64];
@@ -129,6 +136,7 @@ typedef struct {
     Mode mode;
     char transcribers[MAX_TRANSCRIBERS][64]; /* computers that can transcribe voice replies */
     int n_transcribers;
+    int64_t wall_s; /* the Vita's Unix time in seconds, to age messages by their ts; 0 = unknown */
 } Model;
 
 void model_init(Model *m, Mode mode);
@@ -146,8 +154,8 @@ unsigned model_on_status(Model *m, const char *sid, const StatusMsg *st, uint64_
 /* rq == NULL clears that request. Otherwise takes ownership of rq's allocations. */
 unsigned model_on_request(Model *m, const char *sid, const char *rid, Request *rq, uint64_t now);
 
-/* Replaces the session's turn; takes ownership of items (NULL/0 clears it). */
-void model_on_turn(Model *m, const char *sid, TurnItem *items, int n, uint64_t now);
+/* Replaces the session's turn; takes ownership of items (NULL/0 clears it). ts is the sender's Unix time or 0. */
+void model_on_turn(Model *m, const char *sid, TurnItem *items, int n, int64_t ts, uint64_t now);
 
 void model_tick(Model *m, uint64_t now);
 

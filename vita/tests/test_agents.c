@@ -53,7 +53,7 @@ static void t_assistant_and_legacy_turns(void) {
                        "{\"k\":\"assistant\",\"t\":\"new\"}]}";
     TurnItem *items;
     int n;
-    CHECK(protocol_parse_turn(json, strlen(json), &items, &n));
+    CHECK(protocol_parse_turn(json, strlen(json), &items, &n, NULL));
     CHECK(n == 2 && items[0].kind == TURN_ASSISTANT && items[1].kind == TURN_ASSISTANT);
     CHECK_STR(items[0].text, "old");
     CHECK_STR(items[1].text, "new");

@@ -59,6 +59,12 @@ static bool get_str(const cJSON *obj, const char *key, char *dst, size_t cap, bo
     return true;
 }
 
+/* The sender's Unix time in seconds; 0 when absent or not a plausible number. */
+static int64_t get_ts(const cJSON *obj) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, "ts");
+    return cJSON_IsNumber(item) && item->valuedouble > 0 && item->valuedouble < 1e11 ? (int64_t)item->valuedouble : 0;
+}
+
 bool protocol_parse_status(const char *json, size_t len, StatusMsg *out) {
     cJSON *root = parse_object(json, len);
     if (!root) return false;
@@ -73,6 +79,7 @@ bool protocol_parse_status(const char *json, size_t len, StatusMsg *out) {
     ok = ok && get_str(root, "project", out->project, sizeof out->project, false);
     ok = ok && get_str(root, "cwd", out->cwd, sizeof out->cwd, false);
     ok = ok && get_str(root, "summary", out->summary, sizeof out->summary, false);
+    out->ts = get_ts(root);
     const cJSON *agent = cJSON_GetObjectItemCaseSensitive(root, "agent");
     out->agent = !agent ? AGENT_CLAUDE : AGENT_UNKNOWN;
     if (cJSON_IsString(agent)) {
@@ -167,6 +174,7 @@ bool protocol_parse_request(const char *json, size_t len, Request *out) {
         out->timeout_s = t > 0 ? t : DEFAULT_TIMEOUT_S;
         out->sent_choice[0] = '\0';
         out->recv_ms = 0;
+        out->ts = get_ts(root);
         out->step = 0;
         memset(out->picked, 0, sizeof out->picked);
         memset(out->other, 0, sizeof out->other);
@@ -177,11 +185,13 @@ bool protocol_parse_request(const char *json, size_t len, Request *out) {
     return ok;
 }
 
-bool protocol_parse_turn(const char *json, size_t len, TurnItem **items, int *n) {
+bool protocol_parse_turn(const char *json, size_t len, TurnItem **items, int *n, int64_t *ts) {
     *items = NULL;
     *n = 0;
+    if (ts) *ts = 0;
     cJSON *root = parse_object(json, len);
     if (!root) return false;
+    if (ts) *ts = get_ts(root);
     const cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, "items");
     if (!cJSON_IsArray(arr)) {
         cJSON_Delete(root);

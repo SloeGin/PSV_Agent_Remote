@@ -83,6 +83,7 @@ target_link_libraries(${PROJECT_NAME}
   SceAudio_stub
   SceAudioIn_stub
   ScePower_stub
+  SceRtc_stub
   SceIme_stub
   SceAppMgr_stub
 )

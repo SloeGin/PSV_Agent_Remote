@@ -102,12 +102,18 @@ static void remove_session(Model *m, int i) {
     else if (m->cur > i || m->cur >= m->n) m->cur--;
 }
 
+/* How long ago the sender stamped ts, by the Vita's clock; 0 when unknown or in the future. */
+static uint64_t age_ms(const Model *m, int64_t ts) {
+    if (ts <= 0 || m->wall_s <= 0 || ts >= m->wall_s) return 0;
+    return (uint64_t)(m->wall_s - ts) * 1000;
+}
+
 /* Least recently updated session, preferring ones with nothing pending. */
-static int eviction_victim(const Model *m) {
+static int eviction_victim(const Model *m, uint64_t now) {
     int best = -1;
     for (int pass = 0; pass < 2 && best < 0; pass++)
         for (int i = 0; i < m->n; i++)
-            if ((pass == 1 || m->s[i].n_reqs == 0) && (best < 0 || m->s[i].last_ms < m->s[best].last_ms))
+            if ((pass == 1 || m->s[i].n_reqs == 0) && (best < 0 || now - m->s[i].last_ms > now - m->s[best].last_ms))
                 best = i;
     return best;
 }
@@ -116,7 +122,7 @@ static int get_or_create(Model *m, const char *sid, SessState initial, uint64_t 
     int i = find(m, sid);
     *created = i < 0;
     if (i >= 0) return i;
-    if (m->n == MAX_SESSIONS) remove_session(m, eviction_victim(m));
+    if (m->n == MAX_SESSIONS) remove_session(m, eviction_victim(m, now));
     i = m->n++;
     Session *s = &m->s[i];
     memset(s, 0, sizeof *s);
@@ -136,13 +142,22 @@ unsigned model_on_status(Model *m, const char *sid, const StatusMsg *st, uint64_
         sync_view(m, now);
         return 0;
     }
+    uint64_t age = age_ms(m, st->ts);
+    if (age > HIDE_AFTER_MS) { /* left behind by a session that ended without clearing it */
+        int i = find(m, sid);
+        if (i < 0 || m->s[i].n_reqs == 0) {
+            if (i >= 0) remove_session(m, i);
+            sync_view(m, now);
+            return MEV_STALE;
+        }
+    }
     bool created;
     int i = get_or_create(m, sid, st->state, now, &created);
     Session *s = &m->s[i];
     unsigned ev = (!created && s->state != ST_IDLE && st->state == ST_IDLE) ? MEV_IDLE : 0;
     /* Not for a session first seen already waiting: that is a retained status on (re)connect. */
     if (!created && s->state != ST_WAITING && st->state == ST_WAITING) ev |= MEV_WAITING;
-    if (st->state == ST_IDLE && (created || s->state != ST_IDLE)) s->idle_since_ms = now;
+    if (st->state == ST_IDLE && (created || s->state != ST_IDLE)) s->idle_since_ms = now - age;
     if (ev & MEV_IDLE) s->unseen = true;
     else if (st->state != ST_IDLE) s->unseen = false;
     s->state = st->state;
@@ -155,7 +170,7 @@ unsigned model_on_status(Model *m, const char *sid, const StatusMsg *st, uint64_
     if (st->cwd[0]) snprintf(s->cwd, sizeof s->cwd, "%s", st->cwd);
     snprintf(s->summary, sizeof s->summary, "%s", st->summary);
     s->summary_rev++;
-    s->last_ms = now;
+    s->last_ms = now - age; /* the status says when the session was last active */
     sync_view(m, now);
     return ev;
 }
@@ -176,6 +191,10 @@ unsigned model_on_request(Model *m, const char *sid, const char *rid, Request *r
         return 0;
     }
 
+    if (age_ms(m, rq->ts) > HIDE_AFTER_MS) { /* its hook is long gone */
+        request_free(rq);
+        return MEV_STALE;
+    }
     Session *cur = m->cur >= 0 ? &m->s[m->cur] : NULL;
     bool cur_busy = cur && cur->n_reqs > 0;
     bool created;
@@ -208,17 +227,20 @@ unsigned model_on_request(Model *m, const char *sid, const char *rid, Request *r
     return MEV_NEW_REQUEST;
 }
 
-void model_on_turn(Model *m, const char *sid, TurnItem *items, int n, uint64_t now) {
+void model_on_turn(Model *m, const char *sid, TurnItem *items, int n, int64_t ts, uint64_t now) {
     int i = find(m, sid);
     if (i < 0 && !items) return;
-    bool created;
+    bool created = false;
     if (i < 0) i = get_or_create(m, sid, ST_RUNNING, now, &created);
     Session *s = &m->s[i];
     turn_free(s->turn, s->n_turn);
     s->turn = items;
     s->n_turn = items ? n : 0;
     s->turn_rev++;
-    s->last_ms = now;
+    /* Newer activity only. A session first seen through its turn counts from now until
+     * its status, which may arrive after it, says otherwise. */
+    uint64_t age = age_ms(m, ts);
+    if (!created && age < now - s->last_ms) s->last_ms = now - age;
     sync_view(m, now);
 }
 

@@ -24,7 +24,8 @@ bool protocol_parse_request(const char *json, size_t len, Request *out);
 bool protocol_is_offline_flag(const char *topic, const uint8_t *payload, size_t len);
 
 /* items is calloc'd (free with turn_free); unknown kinds are skipped. */
-bool protocol_parse_turn(const char *json, size_t len, TurnItem **items, int *n);
+/* ts (may be NULL) gets the sender's Unix time, 0 when absent. */
+bool protocol_parse_turn(const char *json, size_t len, TurnItem **items, int *n, int64_t *ts);
 
 /* Response builders. Each returns the length written, or -1 if it does not fit. */
 int protocol_build_approval(const char *rid, const char *choice, const char *note, char *out, size_t cap);

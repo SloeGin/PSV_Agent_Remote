@@ -166,6 +166,129 @@ static void t_hide_keeps_sessions_with_requests(void) {
     model_free(&m);
 }
 
+#define WALL 1765000000LL /* the Vita's clock in these tests */
+#define H (3600ULL * 1000)
+
+static StatusMsg st_at(SessState s, const char *project, int64_t ts) {
+    StatusMsg m = st(s, project);
+    m.ts = ts;
+    return m;
+}
+
+/* A retained status from 3 h ago counts from then, not from when it arrived. */
+static void t_status_age_backdates(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    m.wall_s = WALL;
+    StatusMsg i = st_at(ST_IDLE, "a", WALL - 3 * 3600);
+    CHECK(model_on_status(&m, "A", &i, 5000) == 0); /* app started 5 s ago */
+    CHECK(5000 - m.s[0].idle_since_ms == 3 * H);
+    CHECK(5000 - m.s[0].last_ms == 3 * H);
+    model_tick(&m, 5000 + 9 * H);
+    CHECK(m.n == 1);
+    model_tick(&m, 5000 + 9 * H + 1);
+    CHECK(m.n == 0); /* 12 h after its status, not after the Vita connected */
+    model_free(&m);
+}
+
+static void t_status_from_future_or_unknown_clock_counts_from_now(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    m.wall_s = WALL;
+    StatusMsg a = st_at(ST_IDLE, "a", WALL + 600); /* computer clock ahead of the Vita */
+    model_on_status(&m, "A", &a, 100);
+    CHECK(m.s[0].idle_since_ms == 100);
+    m.wall_s = 0; /* no clock: ts cannot be judged */
+    StatusMsg b = st_at(ST_IDLE, "b", 1);
+    CHECK(model_on_status(&m, "B", &b, 200) == 0);
+    CHECK(m.n == 2 && m.s[1].idle_since_ms == 200);
+    model_free(&m);
+}
+
+static void t_stale_status_dropped(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    m.wall_s = WALL;
+    StatusMsg old = st_at(ST_RUNNING, "old", WALL - 13 * 3600);
+    CHECK(model_on_status(&m, "A", &old, 10) == MEV_STALE);
+    CHECK(m.n == 0 && m.cur == -1);
+    /* One already shown (first seen through its turn) goes too. */
+    TurnItem *t = calloc(1, sizeof *t);
+    t->text = strdup("hi");
+    model_on_turn(&m, "B", t, 1, WALL - 13 * 3600, 20);
+    CHECK(m.n == 1);
+    StatusMsg oldb = st_at(ST_IDLE, "b", WALL - 13 * 3600);
+    CHECK(model_on_status(&m, "B", &oldb, 30) == MEV_STALE);
+    CHECK(m.n == 0);
+    /* Exactly 12 h is kept. */
+    StatusMsg edge = st_at(ST_IDLE, "c", WALL - 12 * 3600);
+    CHECK(model_on_status(&m, "C", &edge, 40) == 0 && m.n == 1);
+    model_free(&m);
+}
+
+static void t_stale_status_keeps_session_with_request(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    m.wall_s = WALL;
+    Request q = mkreq("r1");
+    q.ts = WALL;
+    model_on_request(&m, "A", "r1", &q, 0);
+    StatusMsg old = st_at(ST_WAITING, "a", WALL - 13 * 3600);
+    CHECK((model_on_status(&m, "A", &old, 1) & MEV_STALE) == 0);
+    CHECK(m.n == 1);
+    model_free(&m);
+}
+
+static void t_stale_request_dropped(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    m.wall_s = WALL;
+    Request q = mkreq("r1");
+    q.ts = WALL - 13 * 3600;
+    CHECK(model_on_request(&m, "A", "r1", &q, 0) == MEV_STALE);
+    CHECK(m.n == 0);
+    Request fresh = mkreq("r2");
+    fresh.ts = WALL - 600; /* a skewed clock or a late reconnect: still shown */
+    CHECK(model_on_request(&m, "A", "r2", &fresh, 0) & MEV_NEW_REQUEST);
+    model_free(&m);
+}
+
+/* A turn never makes a session look older than its status, only newer. */
+static void t_turn_age_only_freshens(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    m.wall_s = WALL;
+    StatusMsg s = st_at(ST_IDLE, "a", WALL - 3600);
+    model_on_status(&m, "A", &s, 1000);
+    TurnItem *a = calloc(1, sizeof *a);
+    a->text = strdup("old");
+    model_on_turn(&m, "A", a, 1, WALL - 5 * 3600, 1000);
+    CHECK(1000 - m.s[0].last_ms == H);
+    TurnItem *b = calloc(1, sizeof *b);
+    b->text = strdup("new");
+    model_on_turn(&m, "A", b, 1, WALL - 60, 1000);
+    CHECK(1000 - m.s[0].last_ms == 60 * 1000);
+    model_free(&m);
+}
+
+/* Backdated times wrap below zero; eviction still picks the oldest. */
+static void t_eviction_with_backdated_times(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    m.wall_s = WALL;
+    char sid[8];
+    for (int k = 0; k < MAX_SESSIONS; k++) {
+        snprintf(sid, sizeof sid, "S%d", k);
+        StatusMsg s = st_at(ST_IDLE, sid, WALL - (k == 3 ? 11 : 1) * 3600);
+        model_on_status(&m, sid, &s, 10);
+    }
+    StatusMsg n = st_at(ST_IDLE, "new", WALL);
+    model_on_status(&m, "NEW", &n, 10);
+    CHECK(m.n == MAX_SESSIONS);
+    CHECK(model_find(&m, "S3") == NULL && model_find(&m, "S0") != NULL);
+    model_free(&m);
+}
+
 static void t_capacity(void) {
     Model m;
     model_init(&m, MODE_SOFA);
@@ -423,17 +546,17 @@ static void t_turn_owned_and_replaced(void) {
     model_init(&m, MODE_SOFA);
     TurnItem *a = calloc(1, sizeof(TurnItem));
     a[0].text = strdup("hi");
-    model_on_turn(&m, "A", a, 1, 0);
+    model_on_turn(&m, "A", a, 1, 0, 0);
     CHECK(m.n == 1 && m.s[0].n_turn == 1);
     unsigned rev = m.s[0].turn_rev;
     TurnItem *b = calloc(2, sizeof(TurnItem));
     b[0].text = strdup("x");
     b[1].text = strdup("y");
-    model_on_turn(&m, "A", b, 2, 1);
+    model_on_turn(&m, "A", b, 2, 0, 1);
     CHECK(m.s[0].n_turn == 2 && m.s[0].turn_rev != rev);
-    model_on_turn(&m, "A", NULL, 0, 2);
+    model_on_turn(&m, "A", NULL, 0, 0, 2);
     CHECK(m.s[0].n_turn == 0);
-    model_on_turn(&m, "Z", NULL, 0, 3);                /* clearing an unknown session creates nothing */
+    model_on_turn(&m, "Z", NULL, 0, 0, 3);                /* clearing an unknown session creates nothing */
     CHECK(m.n == 1);
     model_free(&m);
 }
@@ -718,5 +841,12 @@ int main(void) {
     RUN(t_capacity);
     RUN(t_status_clear_frees);
     RUN(t_waiting_event);
+    RUN(t_status_age_backdates);
+    RUN(t_status_from_future_or_unknown_clock_counts_from_now);
+    RUN(t_stale_status_dropped);
+    RUN(t_stale_status_keeps_session_with_request);
+    RUN(t_stale_request_dropped);
+    RUN(t_turn_age_only_freshens);
+    RUN(t_eviction_with_backdated_times);
     return TEST_RESULT();
 }
