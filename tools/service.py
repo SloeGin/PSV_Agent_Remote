@@ -70,10 +70,18 @@ def render_plist(command: list[str], log: Path, path_env: str) -> bytes:
     })
 
 
-def _systemd_quote(arg: str) -> str:
-    """One ExecStart word: double-quoted, with systemd's escapes and specifiers."""
-    escaped = arg.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
+def _systemd_quote(arg: str, exec_word: bool = True) -> str:
+    """A double-quoted word for ExecStart (exec_word) or Environment, with systemd's escapes.
+    % starts a specifier in both; only ExecStart expands $, so only it doubles $."""
+    escaped = arg.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    if exec_word:
+        escaped = escaped.replace("$", "$$")
     return f'"{escaped}"'
+
+
+def _systemd_path(path: str) -> str:
+    """A path setting such as WorkingDirectory: systemd takes it as is, without quotes."""
+    return path.replace("%", "%%")
 
 
 def render_unit(command: list[str], path_env: str) -> str:
@@ -85,8 +93,8 @@ def render_unit(command: list[str], path_env: str) -> str:
         "",
         "[Service]",
         f"ExecStart={' '.join(_systemd_quote(a) for a in command)}",
-        f"WorkingDirectory={_systemd_quote(str(ROOT))}",
-        f"Environment={_systemd_quote('PATH=' + path_env)}",
+        f"WorkingDirectory={_systemd_path(str(ROOT))}",
+        f"Environment={_systemd_quote('PATH=' + path_env, exec_word=False)}",
         "Environment=PYTHONUNBUFFERED=1",
         "Restart=on-failure",
         f"RestartSec={RESTART_S}",

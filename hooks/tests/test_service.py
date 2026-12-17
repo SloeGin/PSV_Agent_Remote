@@ -1,4 +1,6 @@
 import plistlib
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -64,6 +66,7 @@ def test_linux_install_writes_user_unit_and_starts_it(tmp_path, python):
     assert "Restart=on-failure" in unit
     assert 'Environment="PATH=/usr/bin:/bin"' in unit
     assert "WantedBy=default.target" in unit
+    assert f"WorkingDirectory={service.ROOT}\n" in unit  # a path setting takes no quotes
     assert [argv for argv, _ in run.calls] == [
         ["systemctl", "--user", "daemon-reload"],
         ["systemctl", "--user", "enable", "psv-agent-remote.service"],
@@ -74,6 +77,15 @@ def test_linux_install_writes_user_unit_and_starts_it(tmp_path, python):
 def test_systemd_quoting():
     assert service._systemd_quote('a b"c\\d') == '"a b\\"c\\\\d"'
     assert service._systemd_quote("50%$x") == '"50%%$$x"'
+    assert service._systemd_quote("PATH=/a%$b", exec_word=False) == '"PATH=/a%%$b"'
+    assert service._systemd_path("/srv/my dir/50%") == "/srv/my dir/50%%"
+
+
+@pytest.mark.skipif(not shutil.which("systemd-analyze"), reason="needs systemd")
+def test_unit_passes_systemd_analyze(tmp_path, python):
+    path = service.install("linux", tmp_path, 1000, python, [], "/usr/bin:/bin", run=Runner())
+    result = subprocess.run(["systemd-analyze", "--user", "verify", str(path)], capture_output=True, text=True)
+    assert "bad" not in result.stderr.lower() and "invalid" not in result.stderr.lower(), result.stderr
 
 
 def test_dry_run_writes_nothing(tmp_path, python, capsys):
