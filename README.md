@@ -167,8 +167,9 @@ CLI use requires **two running services**: a shared **Codex App Server** and the
 socket once in the VS Code extension's **App Server Sockets** setting. The
 extension can then discover its sessions automatically.
 
-To use the CLI without VS Code, run the bridge manager yourself and restart it
-after a reboot. See the [standalone manager](docs/codex-integration.md#persistent-manager-no-per-session-setup)
+To use the CLI without VS Code, run the bridge manager yourself, or install it as
+a login service with `tools/service.py` (macOS and Linux). See the
+[standalone manager](docs/codex-integration.md#persistent-manager-no-per-session-setup)
 and [shared CLI setup](docs/codex-integration.md#cli-existing-shared-app-server-runtime)
 for the commands. A normally started CLI cannot be attached by starting another server afterward;
 launch the CLI through the shared server instead.

@@ -84,10 +84,35 @@ Start the manager for local frontend sessions:
 hooks/.venv/bin/python hooks/psv_codex.py watch --experimental-ipc
 ```
 
-It discovers live sessions automatically and runs until interrupted. It does not
-install a login service; restart it after rebooting. Do not also start a second
-manager for the same sessions. The VS Code extension can reuse a compatible
+It discovers live sessions automatically and runs until interrupted. It also runs
+the voice transcriber when whisper.cpp and a model are installed. Do not also start
+a second manager for the same sessions. The VS Code extension can reuse a compatible
 manually started manager and will leave it running when VS Code closes.
+
+### Run it as a login service
+
+To start the manager at login and restart it if it fails, install it as a
+LaunchAgent on macOS or a systemd user service on Linux:
+
+```bash
+hooks/.venv/bin/python tools/service.py install    # --dry-run prints the file and commands
+hooks/.venv/bin/python tools/service.py status
+hooks/.venv/bin/python tools/service.py uninstall
+```
+
+It runs `psv_codex.py watch --experimental-ipc`, the extension's default. Arguments
+after `--` replace `--experimental-ipc`:
+
+```bash
+hooks/.venv/bin/python tools/service.py install -- --app-server-socket /absolute/path/to/control.sock
+```
+
+Run `install` again after changing them. Keep them in line with the extension's
+settings and VS Code reuses the service's manager; otherwise VS Code reports a
+conflict and can replace it, and the service then stays stopped until you log in
+again or run `install`. The macOS log is `~/.cache/psv-agent-remote/service.log`; on Linux use
+`journalctl --user -u psv-agent-remote`, and `loginctl enable-linger` keeps the
+service running while you are logged out.
 
 ## CLI: existing shared App Server runtime
 
@@ -120,6 +145,6 @@ manager. Repeat `--app-server-socket` for multiple servers; thread IDs are disco
 automatically. A new conversation may appear only after its first message.
 Requests already pending before attachment may need to be answered on the computer.
 
-The server and manager must remain running. Neither standalone command installs
-a login service. The official [Codex App Server documentation](https://developers.openai.com/codex/app-server/)
+The server and manager must remain running. `tools/service.py` can keep the
+manager running (see above); the App Server is yours to keep running. The official [Codex App Server documentation](https://developers.openai.com/codex/app-server/)
 describes the public server protocol; the VS Code frontend interface is internal.
