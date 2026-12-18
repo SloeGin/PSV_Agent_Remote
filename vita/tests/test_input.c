@@ -481,7 +481,22 @@ static void t_nav_mode_has_no_quick_actions(void) {
     CHECK(a.quick_hint == QD_NONE && a.quick_fire == QD_NONE && a.confirm);
 }
 
+static void t_quick_one_fire_per_hold(void) {
+    InputState s;
+    qinit(&s);
+    qstep(&s, BTN_LEFT, 0);
+    CHECK(qstep(&s, BTN_LEFT | BTN_CROSS, 300).quick_fire == QD_LEFT);
+    Actions a = qstep(&s, BTN_LEFT, 320);
+    CHECK(a.quick_hint == QD_NONE); /* fired: the band goes away */
+    a = qstep(&s, BTN_LEFT | BTN_CROSS, 340);
+    CHECK(a.quick_fire == QD_NONE && !a.confirm); /* a second ✕ in the same hold does nothing */
+    qstep(&s, 0, 360);
+    qstep(&s, BTN_LEFT, 380);
+    CHECK(qstep(&s, BTN_LEFT | BTN_CROSS, 600).quick_fire == QD_LEFT); /* a new hold fires again */
+}
+
 int main(void) {
+    RUN(t_quick_one_fire_per_hold);
     RUN(t_quick_fires_after_hold);
     RUN(t_quick_short_press_does_nothing);
     RUN(t_quick_cross_before_arming_blocks);

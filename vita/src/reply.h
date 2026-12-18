@@ -100,8 +100,9 @@ ReplyAct reply_ime_done(Reply *r, const char *text, bool entered, const char *ne
 void reply_on_state(Reply *r, const char *id, const char *state, uint64_t now);
 /* Timers. RA_WITHDRAW: nothing answered in time; clear the retained reply. */
 ReplyAct reply_tick(Reply *r, uint64_t now);
-/* A decision on this session folds an open drawer out of its way. */
-void reply_sync(Reply *r, bool request_pending, uint64_t now);
+/* A decision on this session folds an open drawer out of its way. Returns true
+ * while recording: the caller ends it, since the sheet hides the listening bar. */
+bool reply_sync(Reply *r, bool request_pending, uint64_t now);
 
 /* Voice. RR_SPEAK starts recording (RA_START_VOICE); the caller records while ✕
  * is held and then stops: send = false discards it, true waits for the text. */

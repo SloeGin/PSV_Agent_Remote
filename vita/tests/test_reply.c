@@ -513,7 +513,17 @@ static void t_square_needs_something_to_show(void) {
     CHECK(!reply_square(&r, WORKING, 0) && r.drawer == RD_HIDDEN);
 }
 
+static void t_sync_ends_recording_for_a_decision(void) {
+    Reply r = fresh();
+    reply_quick(&r, RQ_SPEAK, IDLE, "v1", 0);
+    CHECK(!reply_sync(&r, false, 10)); /* recording carries on with the drawer folded */
+    CHECK(reply_sync(&r, true, 20));  /* a decision (or unknown state) ends it */
+    reply_voice_stop(&r, true, 20);
+    CHECK(!reply_sync(&r, true, 30)); /* transcribing: nothing left to end */
+}
+
 int main(void) {
+    RUN(t_sync_ends_recording_for_a_decision);
     RUN(t_quick_presets_when_idle);
     RUN(t_quick_when_working);
     RUN(t_quick_needs_capability);

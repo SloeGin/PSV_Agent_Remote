@@ -287,9 +287,10 @@ ReplyAct reply_tick(Reply *r, uint64_t now) {
     return a;
 }
 
-void reply_sync(Reply *r, bool request_pending, uint64_t now) {
+bool reply_sync(Reply *r, bool request_pending, uint64_t now) {
     (void)now;
     if (request_pending && r->drawer == RD_OPEN) fold(r);
+    return request_pending && r->voice == VS_RECORDING;
 }
 
 /* ---------- voice ---------- */

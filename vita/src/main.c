@@ -737,7 +737,9 @@ int main(void) {
         for (int i = 0; i < app.model.n; i++) {
             Session *s = &app.model.s[i];
             /* A decision, or a state with no drawer (unknown), folds an open drawer away. */
-            reply_sync(&s->reply, s->n_reqs > 0 || !(model_reply_idle(s) || model_reply_working(s)), now);
+            bool away = s->n_reqs > 0 || !(model_reply_idle(s) || model_reply_working(s));
+            if (reply_sync(&s->reply, away, now) && app.rec.on && !strcmp(app.rec.sid, s->sid))
+                voice_finish(&app, true, now); /* the sheet would hide the listening bar */
             ReplyAct t = reply_tick(&s->reply, now);
             if (t.kind == RA_WITHDRAW) publish_reply(s->sid, &t);
             if (reply_voice_timed_out(&s->reply, now)) show_toast(&app, "Transcription timed out", now);

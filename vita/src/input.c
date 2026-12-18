@@ -50,11 +50,12 @@ static void quick(InputState *s, const InputFrame *f, uint32_t pressed, uint32_t
         s->quick_dir = dirs & BTN_UP ? QD_UP : dirs & BTN_LEFT ? QD_LEFT : dirs & BTN_RIGHT ? QD_RIGHT : QD_DOWN;
         s->quick_since = f->now_ms;
         s->quick_blocked = cross;
+        s->quick_fired = false;
     }
     if (released & BTN_CROSS) s->quick_blocked = false;
-    bool armed = s->quick_dir && f->now_ms - s->quick_since >= QUICK_HOLD_MS;
+    bool armed = s->quick_dir && !s->quick_fired && f->now_ms - s->quick_since >= QUICK_HOLD_MS;
     if (s->quick_dir && (pressed & BTN_CROSS)) {
-        if (armed && !s->quick_blocked) a->quick_fire = s->quick_dir;
+        if (armed && !s->quick_blocked) a->quick_fire = s->quick_dir, s->quick_fired = true;
         else s->quick_blocked = true;
     }
     if (armed) a->quick_hint = s->quick_dir;

@@ -81,6 +81,7 @@ typedef struct {
     uint64_t quick_since;
     bool quick_blocked;    /* ✕ was down too early: it must be released first */
     bool quick_wait_up;    /* all directions must be released before one counts */
+    bool quick_fired;      /* this hold has fired: no more until the direction is released */
 } InputState;
 
 void input_init(InputState *s);
