@@ -199,7 +199,7 @@ once connected. The Vita and computer must use the same broker.
 | Left stick up/down, vertical drag | Scroll or move through a list |
 | Left stick left/right | Choose an option |
 | D-pad, then ✕ (session screen) | Quick actions; see below |
-| D-pad (session list, settings, dialogs) | Move the highlight |
+| D-pad (open reply drawer, decision, session list, settings, dialogs) | Move the highlight or choose an option |
 | Right stick | Pan wide tables/code; switch the table being panned |
 | Sideways drag on a table/code block | Pan horizontally |
 | Front touch tap | Press a tab, option, list row or button |
@@ -208,7 +208,8 @@ once connected. The Vita and computer must use the same broker.
 | △ | Toggle sofa/desk on the main screen; show capabilities in the session list |
 | START | Settings: brokers, sound, touch, dimming, exit |
 
-On the session screen the D-pad gives quick actions. Hold a direction until a
+On the session screen, with no decision pending and the reply drawer folded, the
+D-pad gives quick actions. Hold a direction until a
 hint appears across the middle of the screen (0.2 s), then press ✕ while still
 holding it:
 

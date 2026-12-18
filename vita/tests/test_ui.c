@@ -418,21 +418,21 @@ static void t_peek_shows_listening(void) {
     model_free(&m);
 }
 
-static void t_session_hints_name_the_stick(void) {
+static void t_open_drawer_hints_the_dpad(void) {
     Model m;
     model_init(&m, MODE_SOFA);
     session(&m, "claude-a", "{\"state\":\"idle\",\"project\":\"notes\"}");
     m.s[0].reply.drawer = RD_OPEN;
     UiView v = {.net=NET_UP, .battery_pct=-1, .voice_ok=true};
     draw_drawer(&m, &v);
-    CHECK(text_seen("L-STICK") && !text_seen("UP/DOWN") && !text_seen("LEFT/RIGHT"));
+    CHECK(text_seen("UP/DOWN")); /* the D-pad moves in an open drawer */
     model_free(&m);
 }
 
 int main(void) {
     RUN(t_quick_hint_band);
     RUN(t_peek_shows_listening);
-    RUN(t_session_hints_name_the_stick);
+    RUN(t_open_drawer_hints_the_dpad);
     RUN(t_draft_box_keep_speaking);
     RUN(t_speak_row_labels);
     RUN(t_speak_row_recording_and_transcribing);

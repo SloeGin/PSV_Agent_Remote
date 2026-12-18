@@ -454,7 +454,7 @@ static void draw_hints(HintCtx ctx, Mode mode) {
         break;
     case HINT_REPLY:
         x = hint_glyph(x, GLYPH_CROSS, "Choose");
-        x = hint_key(x, "L-STICK", "Move");
+        x = hint_key(x, "UP/DOWN", "Move");
         x = hint_glyph(x, GLYPH_CIRCLE, "Close");
         hint_glyph(x, GLYPH_SQUARE, "Close");
         break;
@@ -466,12 +466,13 @@ static void draw_hints(HintCtx ctx, Mode mode) {
         break;
     case HINT_APPROVAL:
         x = hint_glyph(x, GLYPH_CROSS, "Confirm");
-        x = hint_key(x, "L-STICK", "Choose / Scroll");
+        x = hint_key(x, "LEFT/RIGHT", "Choose");
+        x = hint_key(x, "L-STICK", "Scroll");
         hint_glyph(x, GLYPH_SQUARE, "Hide");
         break;
     case HINT_QUESTION:
         x = hint_glyph(x, GLYPH_CROSS, "Confirm");
-        x = hint_key(x, "L-STICK", "Choose");
+        x = hint_key(x, "UP/DOWN", "Choose");
         x = hint_glyph(x, GLYPH_CIRCLE, "Back");
         hint_glyph(x, GLYPH_SQUARE, "Hide");
         break;

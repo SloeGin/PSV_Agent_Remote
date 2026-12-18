@@ -553,6 +553,17 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
     }
 }
 
+/* The D-pad gives quick actions on the session screen, but moves the highlight
+ * in an open reply drawer, a pending decision, the session list, settings and dialogs. */
+static bool dpad_quick(App *app) {
+    if (app->ime != IME_NONE || app->list.open || app->settings.open) return false;
+    Session *s = model_current(&app->model);
+    if (!s) return true;
+    if (s->n_reqs) return false;
+    bool has_drawer = model_reply_idle(s) || model_reply_working(s);
+    return !(has_drawer && s->reply.drawer == RD_OPEN);
+}
+
 /* The hint band for the direction held now; none off the session screen, while
  * dimmed or typing, with a decision pending, or for ↓ (reserved for the camera). */
 static void update_quick_hint(App *app, const Actions *a) {
@@ -690,8 +701,7 @@ int main(void) {
         }
 
         if (input.front_enabled != (app.cfg.front_touch != 0)) input_set_front_enabled(&input, app.cfg.front_touch);
-        /* The D-pad gives quick actions on the session screen and navigates everywhere else. */
-        input_set_quick_mode(&input, app.ime == IME_NONE && !app.list.open && !app.settings.open);
+        input_set_quick_mode(&input, dpad_quick(&app));
         InputFrame frame = read_input(now);
         Actions a = input_map(&input, &frame);
         bool quit = false;
