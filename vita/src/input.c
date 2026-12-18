@@ -148,7 +148,7 @@ Actions input_map(InputState *s, const InputFrame *f) {
 
     /* Right stick: pan the focused table sideways, switch tables up/down. */
     int rx = (int)f->rx - 128, ry = (int)f->ry - 128;
-    a.held = f->buttons || (s->front_enabled && f->front_down) || f->rear_down ||
+    a.held = f->buttons || (s->front_enabled && f->front_down) ||
              abs(lx) > LSTICK_DEADZONE || abs(ly) > LSTICK_DEADZONE ||
              abs(rx) > RSTICK_DEADZONE || abs(ry) > RSTICK_DEADZONE;
     if (abs(rx) > RSTICK_DEADZONE) {
@@ -183,6 +183,13 @@ bool actions_any(const Actions *a) {
     return a->session_dir || a->scroll_lines || a->sel_dir || a->confirm || a->square || a->toggle_mode || a->sessions ||
            a->settings || a->back || a->quit || a->tap || a->pan_px || a->table_dir || a->touch_pan_px ||
            a->quick_hint || a->quick_fire;
+}
+
+bool actions_any_but_rear(const Actions *a) {
+    Actions b = *a;
+    b.scroll_lines -= b.rear_lines;
+    b.touch_pan_px -= b.rear_pan_px;
+    return actions_any(&b);
 }
 
 int drag_steps(int *acc, int pan_px) {

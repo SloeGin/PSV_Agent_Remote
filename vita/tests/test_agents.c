@@ -140,7 +140,43 @@ static void t_capability_tooltip_consumes_press_and_release(void) {
     model_free(&m);
 }
 
+/* The rear panel is not an input for the capabilities popup: a finger resting on
+ * it neither keeps the popup open nor closes it. */
+static void t_capability_tooltip_ignores_rear_panel(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    status(&m, "a", "{\"state\":\"idle\"}");
+    SessionList l;
+    list_open(&l, &m);
+    InputState input;
+    input_init(&input);
+    InputFrame f = {.lx=128, .ly=128, .rx=128, .ry=128, .buttons=BTN_TRIANGLE, .rear_down=true,
+                    .rear_x=900, .rear_y=500};
+    Actions a = input_map(&input, &f);
+    list_handle(&l, &m, &a, 0, NULL);
+    CHECK(l.tooltip);
+    f.buttons = 0; /* △ released, finger still on the back */
+    a = input_map(&input, &f);
+    list_handle(&l, &m, &a, 1, NULL);
+    f.rear_y = 700; /* and it drags */
+    a = input_map(&input, &f);
+    list_handle(&l, &m, &a, 2, NULL);
+    CHECK(l.tooltip);
+    f.buttons = BTN_CIRCLE; /* any button still closes it */
+    a = input_map(&input, &f);
+    list_handle(&l, &m, &a, 3, NULL);
+    CHECK(!l.tooltip);
+    f.buttons = 0;
+    a = input_map(&input, &f);
+    list_handle(&l, &m, &a, 4, NULL);
+    f.buttons = BTN_CROSS; /* the swallow ended even with the finger on the back */
+    a = input_map(&input, &f);
+    CHECK(list_handle(&l, &m, &a, 5, NULL) == LIST_SWITCHED);
+    model_free(&m);
+}
+
 int main(void) {
+    RUN(t_capability_tooltip_ignores_rear_panel);
     RUN(t_legacy_and_codex_capabilities);
     RUN(t_reply_without_stop_capability);
     RUN(t_assistant_and_legacy_turns);

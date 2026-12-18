@@ -44,7 +44,7 @@ typedef enum { QD_NONE = 0, QD_UP, QD_LEFT, QD_RIGHT, QD_DOWN } QuickDir;
 
 typedef struct {
     int session_dir;
-    bool held; /* physical input still down; modal dismissal waits for release */
+    bool held; /* physical input still down; modal dismissal waits for release (not the rear panel) */
     int scroll_lines; /* positive = content moves up (read further down) */
     int sel_dir;
     bool confirm, square, toggle_mode, settings, sessions, back, quit; /* quit comes from the settings page */
@@ -108,3 +108,5 @@ int drag_steps(int *acc, int pan_px);
 
 /* True if the frame produced anything to act on (a tap fires on a frame with no input). */
 bool actions_any(const Actions *a);
+/* The same, leaving out the rear panel: for popups and menus, which it never operates. */
+bool actions_any_but_rear(const Actions *a);
