@@ -25,7 +25,8 @@ static void t_legacy_and_codex_capabilities(void) {
     CHECK(session_capability(s, CAP_QUESTIONS) == CAP_UNKNOWN);
     CHECK(session_capability(s, CAP_REPLY) == CAP_UNSUPPORTED);
     ReplyLayout layout = reply_layout(&s->reply, false, true);
-    CHECK(layout.n_rows == 1 && layout.rows[0] == RR_MATTA);
+    CHECK(layout.n_rows == 0 && layout.box == RB_NONE); /* 待った! is a quick action */
+    CHECK(!reply_square(&s->reply, false, true, 0)); /* so □ has nothing to open */
     status(&m, "codex", "{\"state\":\"idle\",\"agent\":\"codex\"}");
     CHECK(!model_reply_idle(s) && session_capability(s, CAP_STOP) == CAP_UNKNOWN);
     status(&m, "future", "{\"state\":\"idle\",\"agent\":\"future-agent\"}");

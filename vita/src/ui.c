@@ -1227,11 +1227,8 @@ static LineSpan g_rbox_lines[RBOX_TEXT_LINES + 1];
 
 static const char *reply_item_label(ReplyItem it) {
     switch (it) {
-    case RR_CONTINUE: return "Continue";
-    case RR_VERIFY: return "Verify it further";
     case RR_TYPE: return "Type…";
     case RR_SPEAK: return "Speak";
-    case RR_MATTA: return "待った!";
     case RR_SEND: return "Send";
     case RR_EDIT: return "Edit";
     default: return "Discard";
@@ -1358,15 +1355,14 @@ static void draw_reply(const Session *s, const UiView *v, uint64_t now) {
         if (on) gfx_panel(x, y, w, RROW_H - 2, 9, C_LINE, C_TABON);
         else if (i > 0 && r->line != i - 1) gfx_rect(x + 8, y, w - 16, 1, C_LINE2);
         ReplyItem it = l.rows[i];
-        bool matta = it == RR_MATTA;
         if (it == RR_SPEAK && r->voice != VS_NONE) {
             draw_speak_progress(r, v, x, y, w, "release to send");
             hit(HIT_REPLY_ROW, i * 4, x, y, w, RROW_H);
             continue;
         }
-        unsigned label_c = matta ? C_ROSE : it == RR_SPEAK && !v->voice_ok ? C_MUTED : C_TEXT;
-        gfx_text(matta ? F_SANS_MED : F_SANS, x + 16, y + 10, label_c, BODY_SIZE, reply_item_label(it), -1);
-        const char *note = matta ? "stop now" : it == RR_TYPE ? "keyboard" : it == RR_SPEAK ? "hold" : "";
+        unsigned label_c = it == RR_SPEAK && !v->voice_ok ? C_MUTED : C_TEXT;
+        gfx_text(F_SANS, x + 16, y + 10, label_c, BODY_SIZE, reply_item_label(it), -1);
+        const char *note = it == RR_TYPE ? "keyboard" : it == RR_SPEAK ? "hold" : "";
         int nx = x + w - 16 - gfx_text_width(F_MONO, 12, note, -1) - (on ? 26 : 0);
         gfx_text(F_MONO, nx, y + 14, C_MUTED, 12, note, -1);
         if (on) gfx_glyph(GLYPH_CROSS, x + w - 30, y + 14, 14, C_TABON);

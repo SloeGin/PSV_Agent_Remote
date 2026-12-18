@@ -24,7 +24,9 @@ typedef enum {
     RS_NONE, RS_SENDING, RS_QUEUED, RS_DELIVERED, RS_STOPPING, RS_STOPPED,
     RS_IGNORED, RS_CANCELLED, RS_FAILED
 } ReplyStatus;
-typedef enum { RR_CONTINUE, RR_VERIFY, RR_TYPE, RR_SPEAK, RR_MATTA, RR_SEND, RR_EDIT, RR_DISCARD } ReplyItem;
+typedef enum { RR_TYPE, RR_SPEAK, RR_SEND, RR_EDIT, RR_DISCARD } ReplyItem;
+/* D-pad quick actions: ↑ speak; ← Continue (idle) or 待った! (working); → Verify (idle). */
+typedef enum { RQ_SPEAK, RQ_LEFT, RQ_RIGHT } ReplyQuick;
 typedef enum { VS_NONE, VS_RECORDING, VS_TRANSCRIBING } VoiceStatus;
 typedef enum { VO_IGNORED, VO_ADDED, VO_HELD, VO_FULL, VO_ERROR } VoiceOutcome;
 typedef enum { RB_NONE, RB_DRAFT, RB_QUEUED } ReplyBox;
@@ -64,6 +66,13 @@ typedef struct {
     const char *text; /* RA_PUBLISH (RK_TEXT) and RA_OPEN_IME point into the Reply; RA_TOAST is static */
 } ReplyAct;
 
+/* The hint band for a held direction: before, a ✕ glyph, after. greyed: the
+ * session can't do it now, and ✕ does nothing. show is false for no hint. */
+typedef struct {
+    bool show, greyed;
+    const char *before, *after;
+} ReplyHint;
+
 extern const char *const REPLY_PRESET_CONTINUE;
 extern const char *const REPLY_PRESET_VERIFY;
 
@@ -74,7 +83,7 @@ bool reply_selected(const Reply *r, const ReplyLayout *l, ReplyItem *out);
 bool reply_in_flight(const Reply *r); /* a text reply sent and not yet delivered */
 bool reply_has_peek(const Reply *r, uint64_t now);
 
-/* □: open, or fold/close. Returns false when this session has no drawer. */
+/* □: open, or fold/close. Returns false when this session has no drawer, or nothing to show in it. */
 bool reply_square(Reply *r, bool idle, bool working, uint64_t now);
 void reply_back(Reply *r, uint64_t now); /* ○ while open: same as the closing □ */
 void reply_move(Reply *r, const ReplyLayout *l, int dy, int dx);
@@ -82,6 +91,10 @@ void reply_select(Reply *r, int line, int col);
 
 /* ✕ on the highlighted button. new_id names the reply if this sends one. */
 ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, uint64_t now);
+/* A D-pad quick action completed with ✕. Speak folds the drawer, so listening
+ * shows on the peek; the presets and 待った! behave as their old rows did. */
+ReplyAct reply_quick(Reply *r, ReplyQuick q, bool idle, bool working, const char *new_id, uint64_t now);
+ReplyHint reply_quick_hint(const Reply *r, ReplyQuick q, bool idle, bool working);
 /* The keyboard closed; entered is false when it was cancelled. */
 ReplyAct reply_ime_done(Reply *r, const char *text, bool entered, const char *new_id, uint64_t now);
 void reply_on_state(Reply *r, const char *id, const char *state, uint64_t now);

@@ -37,35 +37,33 @@ static Reply queued(const char *text) {
 static void t_reply_layout(void) {
     Reply r = fresh();
     ReplyLayout l = reply_layout(&r, IDLE);
-    CHECK(l.n_rows == 4 && l.rows[0] == RR_CONTINUE && l.rows[1] == RR_VERIFY && l.rows[2] == RR_TYPE &&
-          l.rows[3] == RR_SPEAK);
+    CHECK(l.n_rows == 2 && l.rows[0] == RR_TYPE && l.rows[1] == RR_SPEAK);
     CHECK(l.box == RB_NONE && l.n_box == 0);
 
     set_draft(&r, "hi");
     l = reply_layout(&r, IDLE);
-    CHECK(l.n_rows == 2 && l.rows[0] == RR_CONTINUE && l.rows[1] == RR_VERIFY);
+    CHECK(l.n_rows == 0);
     CHECK(l.box == RB_DRAFT && l.n_box == 4);
     CHECK(l.box_items[0] == RR_SEND && l.box_items[1] == RR_SPEAK && l.box_items[2] == RR_EDIT &&
           l.box_items[3] == RR_DISCARD);
 
-    r = fresh();
+    r = fresh(); /* working: the same rows; 待った! is the ← quick action now */
     l = reply_layout(&r, WORKING);
-    CHECK(l.n_rows == 3 && l.rows[0] == RR_MATTA && l.rows[1] == RR_TYPE && l.rows[2] == RR_SPEAK && l.box == RB_NONE);
+    CHECK(l.n_rows == 2 && l.rows[0] == RR_TYPE && l.rows[1] == RR_SPEAK && l.box == RB_NONE);
     set_draft(&r, "hi");
     l = reply_layout(&r, WORKING);
-    CHECK(l.n_rows == 1 && l.rows[0] == RR_MATTA && l.box == RB_DRAFT);
+    CHECK(l.n_rows == 0 && l.box == RB_DRAFT);
 
     r = queued("later");
     l = reply_layout(&r, WORKING);
-    CHECK(l.n_rows == 1 && l.rows[0] == RR_MATTA);
+    CHECK(l.n_rows == 0);
     CHECK(l.box == RB_QUEUED && l.n_box == 2 && l.box_items[0] == RR_EDIT && l.box_items[1] == RR_DISCARD);
     l = reply_layout(&r, IDLE);
-    CHECK(l.n_rows == 2 && l.rows[0] == RR_CONTINUE && l.box == RB_QUEUED);
+    CHECK(l.n_rows == 0 && l.box == RB_QUEUED);
 
     r = fresh(); /* a preset in flight with a draft: the box shows the draft */
     set_draft(&r, "mine");
-    pick(&r, IDLE, RR_CONTINUE);
-    reply_activate(&r, IDLE, "p1", 0);
+    reply_quick(&r, RQ_LEFT, IDLE, "p1", 0);
     CHECK(reply_layout(&r, IDLE).box == RB_DRAFT);
 
     l = reply_layout(&r, false, false);
@@ -74,30 +72,32 @@ static void t_reply_layout(void) {
 
 static void t_reply_move(void) {
     Reply r = fresh();
-    set_draft(&r, "hi");
-    ReplyLayout l = reply_layout(&r, IDLE); /* Continue, Verify, [Send Keep-speaking Edit Discard] */
+    ReplyLayout l = reply_layout(&r, IDLE); /* Type…, Speak */
     reply_move(&r, &l, 1, 0);
     CHECK(r.line == 0);
     r.line = -1;
     reply_move(&r, &l, -1, 0);
-    CHECK(r.line == 2 && r.col == 0);
+    CHECK(r.line == 1 && r.col == 0);
+    reply_move(&r, &l, 0, 1); /* left/right do nothing on a row */
+    CHECK(r.line == 1 && r.col == 0);
+    reply_move(&r, &l, -5, 0);
+    CHECK(r.line == 0);
+    reply_move(&r, &l, 5, 0);
+    CHECK(r.line == 1);
+
+    set_draft(&r, "hi");
+    r.line = -1;
+    l = reply_layout(&r, IDLE); /* [Send Keep-speaking Edit Discard] */
+    reply_move(&r, &l, 1, 0); /* the box is the only line, on its first button */
+    CHECK(r.line == 0 && r.col == 0);
     reply_move(&r, &l, 0, 1);
     CHECK(r.col == 1);
     reply_move(&r, &l, 0, 5);
     CHECK(r.col == 3);
     reply_move(&r, &l, 0, -9);
     CHECK(r.col == 0);
-    reply_move(&r, &l, -1, 0);
-    CHECK(r.line == 1);
-    reply_move(&r, &l, 0, 1); /* left/right do nothing on a row */
-    CHECK(r.line == 1);
-    reply_move(&r, &l, -5, 0);
-    CHECK(r.line == 0);
-    reply_move(&r, &l, 1, 0);
-    reply_move(&r, &l, 1, 0); /* down from the last row enters the box on its first button */
-    CHECK(r.line == 2 && r.col == 0);
     reply_move(&r, &l, 3, 0);
-    CHECK(r.line == 2);
+    CHECK(r.line == 0);
     ReplyItem it;
     CHECK(reply_selected(&r, &l, &it) && it == RR_SEND);
 }
@@ -131,8 +131,7 @@ static void t_reply_square_no_drawer(void) {
 static void t_reply_preset_publishes(void) {
     Reply r = fresh();
     reply_square(&r, IDLE, 0);
-    pick(&r, IDLE, RR_CONTINUE);
-    ReplyAct a = reply_activate(&r, IDLE, "a", 5);
+    ReplyAct a = reply_quick(&r, RQ_LEFT, IDLE, "a", 5);
     CHECK(a.kind == RA_PUBLISH && a.rkind == RK_TEXT);
     CHECK_STR(a.id, "a");
     CHECK_STR(a.text, "Continue.");
@@ -141,8 +140,7 @@ static void t_reply_preset_publishes(void) {
     r = fresh();
     set_draft(&r, "keep me");
     reply_square(&r, IDLE, 0);
-    pick(&r, IDLE, RR_VERIFY);
-    a = reply_activate(&r, IDLE, "b", 5);
+    a = reply_quick(&r, RQ_RIGHT, IDLE, "b", 5);
     CHECK_STR(a.text, "Verify your work further before you finish.");
     CHECK_STR(r.draft, "keep me");
     CHECK(r.drawer == RD_PEEK);
@@ -201,16 +199,14 @@ static void t_reply_timeout_withdraws(void) {
 
     r = fresh();
     set_draft(&r, "mine");
-    pick(&r, IDLE, RR_CONTINUE);
-    reply_activate(&r, IDLE, "t2", 0);
+    reply_quick(&r, RQ_LEFT, IDLE, "t2", 0);
     CHECK(reply_tick(&r, 10001).kind == RA_WITHDRAW);
     CHECK_STR(r.draft, "mine");
 }
 
 static void t_reply_any_state_stops_timer(void) {
     Reply r = fresh();
-    pick(&r, IDLE, RR_CONTINUE);
-    reply_activate(&r, IDLE, "a", 0);
+    reply_quick(&r, RQ_LEFT, IDLE, "a", 0);
     reply_on_state(&r, "other", "delivered", 1000); /* not ours */
     CHECK(r.status == RS_SENDING);
     reply_on_state(&r, "a", "received", 9000);
@@ -222,8 +218,7 @@ static void t_reply_any_state_stops_timer(void) {
 static void t_reply_matta(void) {
     Reply r = fresh();
     reply_square(&r, WORKING, 0);
-    pick(&r, WORKING, RR_MATTA);
-    ReplyAct a = reply_activate(&r, WORKING, "m1", 0);
+    ReplyAct a = reply_quick(&r, RQ_LEFT, WORKING, "m1", 0);
     CHECK(a.kind == RA_PUBLISH && a.rkind == RK_STOP);
     CHECK_STR(a.id, "m1");
     CHECK(r.drawer == RD_HIDDEN && reply_has_peek(&r, 0));
@@ -237,8 +232,7 @@ static void t_reply_matta(void) {
 
 static void t_reply_matta_returns_queued_to_draft(void) {
     Reply r = queued("after the turn");
-    pick(&r, WORKING, RR_MATTA);
-    reply_activate(&r, WORKING, "m2", 0);
+    reply_quick(&r, RQ_LEFT, WORKING, "m2", 0);
     CHECK_STR(r.draft, "after the turn"); /* the listener drops it; keep it for resending */
     CHECK(!reply_in_flight(&r));
 }
@@ -300,10 +294,8 @@ static void t_reply_sync_yields_to_request(void) {
 
 static void t_reply_new_reply_replaces(void) {
     Reply r = fresh();
-    pick(&r, IDLE, RR_CONTINUE);
-    reply_activate(&r, IDLE, "a", 0);
-    pick(&r, IDLE, RR_VERIFY);
-    reply_activate(&r, IDLE, "b", 10);
+    reply_quick(&r, RQ_LEFT, IDLE, "a", 0);
+    reply_quick(&r, RQ_RIGHT, IDLE, "b", 10);
     CHECK_STR(r.id, "b");
     CHECK_STR(r.sent, "Verify your work further before you finish.");
     reply_on_state(&r, "a", "delivered", 20);
@@ -425,7 +417,109 @@ static void t_keep_speaking_appends(void) {
     CHECK(reply_selected(&r, &l, &it) && it == RR_SEND);
 }
 
+/* ---------- D-pad quick actions ---------- */
+
+static void t_quick_presets_when_idle(void) {
+    Reply r = fresh();
+    ReplyAct a = reply_quick(&r, RQ_LEFT, IDLE, "c1", 5);
+    CHECK(a.kind == RA_PUBLISH && a.rkind == RK_TEXT);
+    CHECK_STR(a.id, "c1");
+    CHECK_STR(a.text, "Continue.");
+    CHECK(!r.sent_typed && r.drawer == RD_HIDDEN && reply_has_peek(&r, 5));
+    a = reply_quick(&r, RQ_RIGHT, IDLE, "v1", 10);
+    CHECK(a.kind == RA_PUBLISH);
+    CHECK_STR(a.text, "Verify your work further before you finish.");
+
+    r = fresh(); /* an open drawer folds, as after picking a preset */
+    set_draft(&r, "keep");
+    reply_square(&r, IDLE, 0);
+    reply_quick(&r, RQ_LEFT, IDLE, "c2", 0);
+    CHECK(r.drawer == RD_PEEK);
+    CHECK_STR(r.draft, "keep");
+}
+
+static void t_quick_when_working(void) {
+    Reply r = fresh();
+    ReplyAct a = reply_quick(&r, RQ_LEFT, WORKING, "m1", 0);
+    CHECK(a.kind == RA_PUBLISH && a.rkind == RK_STOP);
+    CHECK_STR(a.id, "m1");
+    CHECK(reply_quick(&r, RQ_RIGHT, WORKING, "x", 0).kind == RA_NONE); /* reserved */
+    CHECK(reply_quick(&r, RQ_LEFT, false, false, "x", 0).kind == RA_NONE); /* decision pending */
+}
+
+static void t_quick_needs_capability(void) {
+    Reply r = fresh();
+    r.allow_text = false;
+    CHECK(reply_quick(&r, RQ_LEFT, IDLE, "x", 0).kind == RA_NONE);
+    CHECK(reply_quick(&r, RQ_RIGHT, IDLE, "x", 0).kind == RA_NONE);
+    CHECK(reply_quick(&r, RQ_SPEAK, IDLE, "x", 0).kind == RA_NONE);
+    CHECK(r.status == RS_NONE && r.voice == VS_NONE);
+    r = fresh();
+    r.allow_stop = false;
+    CHECK(reply_quick(&r, RQ_LEFT, WORKING, "x", 0).kind == RA_NONE);
+    CHECK(reply_quick(&r, RQ_SPEAK, WORKING, "v", 0).kind == RA_START_VOICE);
+}
+
+static void t_quick_speak(void) {
+    Reply r = fresh();
+    reply_square(&r, IDLE, 0); /* ↑ folds an open drawer: listening shows on the peek */
+    ReplyAct a = reply_quick(&r, RQ_SPEAK, IDLE, "v1", 100);
+    CHECK(a.kind == RA_START_VOICE);
+    CHECK_STR(a.id, "v1");
+    CHECK(r.voice == VS_RECORDING && r.voice_ms == 100 && r.drawer == RD_PEEK);
+    CHECK(reply_has_peek(&r, 100));
+    CHECK(reply_quick(&r, RQ_SPEAK, IDLE, "v2", 200).kind == RA_NONE); /* already recording */
+    reply_voice_stop(&r, true, 300);
+    CHECK(r.voice == VS_TRANSCRIBING && reply_has_peek(&r, 300));
+
+    r = queued("waiting"); /* no Speak while a typed reply is queued */
+    CHECK(reply_quick(&r, RQ_SPEAK, WORKING, "v3", 0).kind == RA_NONE);
+}
+
+static void t_quick_hints(void) {
+    Reply r = fresh();
+    ReplyHint h = reply_quick_hint(&r, RQ_SPEAK, IDLE);
+    CHECK(h.show && !h.greyed);
+    CHECK_STR(h.before, "hold");
+    CHECK_STR(h.after, "to speak");
+    set_draft(&r, "so far");
+    CHECK_STR(reply_quick_hint(&r, RQ_SPEAK, IDLE).after, "to keep speaking");
+    r = fresh();
+    h = reply_quick_hint(&r, RQ_LEFT, IDLE);
+    CHECK(h.show && !h.greyed && h.before[0] == 0);
+    CHECK_STR(h.after, "quick reply \"continue\"");
+    CHECK_STR(reply_quick_hint(&r, RQ_RIGHT, IDLE).after, "quick reply \"further verify\"");
+    CHECK_STR(reply_quick_hint(&r, RQ_LEFT, WORKING).after, "待った!");
+    CHECK(!reply_quick_hint(&r, RQ_RIGHT, WORKING).show);
+    CHECK(!reply_quick_hint(&r, RQ_LEFT, false, false).show);
+
+    r.allow_text = false;
+    h = reply_quick_hint(&r, RQ_LEFT, IDLE);
+    CHECK(h.show && h.greyed);
+    CHECK_STR(h.after, "quick reply — not supported");
+    CHECK(reply_quick_hint(&r, RQ_SPEAK, IDLE).greyed);
+    r = fresh();
+    r.allow_stop = false;
+    h = reply_quick_hint(&r, RQ_LEFT, WORKING);
+    CHECK(h.greyed);
+    CHECK_STR(h.after, "待った! — not supported");
+    r = queued("waiting");
+    CHECK(reply_quick_hint(&r, RQ_SPEAK, WORKING).greyed);
+}
+
+static void t_square_needs_something_to_show(void) {
+    Reply r = fresh();
+    r.allow_text = false; /* stop without reply: nothing in the drawer */
+    CHECK(!reply_square(&r, WORKING, 0) && r.drawer == RD_HIDDEN);
+}
+
 int main(void) {
+    RUN(t_quick_presets_when_idle);
+    RUN(t_quick_when_working);
+    RUN(t_quick_needs_capability);
+    RUN(t_quick_speak);
+    RUN(t_quick_hints);
+    RUN(t_square_needs_something_to_show);
     RUN(t_keep_speaking_appends);
     RUN(t_speak_starts_voice);
     RUN(t_result_becomes_draft);

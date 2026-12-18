@@ -21,6 +21,7 @@ static bool final_state(ReplyStatus s) {
 }
 
 bool reply_has_peek(const Reply *r, uint64_t now) {
+    if (r->voice != VS_NONE) return true; /* listening or transcribing */
     if (r->draft[0] || r->status == RS_SENDING || r->status == RS_QUEUED || r->status == RS_STOPPING ||
         r->status == RS_FAILED)
         return true;
@@ -41,12 +42,6 @@ ReplyLayout reply_layout(const Reply *r, bool idle, bool working) {
         l.box = RB_QUEUED;
         l.box_items[l.n_box++] = RR_EDIT;
         l.box_items[l.n_box++] = RR_DISCARD;
-    }
-    if (idle && r->allow_text) {
-        l.rows[l.n_rows++] = RR_CONTINUE;
-        l.rows[l.n_rows++] = RR_VERIFY;
-    } else if (working && r->allow_stop) {
-        l.rows[l.n_rows++] = RR_MATTA;
     }
     if (r->allow_text && l.box == RB_NONE) {
         l.rows[l.n_rows++] = RR_TYPE;
@@ -94,6 +89,8 @@ static void fold(Reply *r) {
 bool reply_square(Reply *r, bool idle, bool working, uint64_t now) {
     (void)now;
     if (!idle && !working) return false;
+    ReplyLayout l = reply_layout(r, idle, working);
+    if (r->drawer != RD_OPEN && l.n_rows == 0 && l.box == RB_NONE) return false;
     if (r->drawer == RD_OPEN) {
         fold(r);
     } else {
@@ -136,6 +133,17 @@ static int chars(const char *s) {
     return n;
 }
 
+static ReplyAct start_voice(Reply *r, const char *new_id, uint64_t now) {
+    ReplyAct a = {RA_NONE, RK_TEXT, "", NULL};
+    if (r->voice != VS_NONE) return a;
+    r->voice = VS_RECORDING;
+    r->voice_ms = now;
+    snprintf(r->voice_id, sizeof r->voice_id, "%s", new_id);
+    a.kind = RA_START_VOICE;
+    snprintf(a.id, sizeof a.id, "%s", new_id);
+    return a;
+}
+
 ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, uint64_t now) {
     ReplyAct none = {RA_NONE, RK_TEXT, "", NULL};
     ReplyLayout l = reply_layout(r, idle, working);
@@ -143,23 +151,13 @@ ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, u
     if (!reply_selected(r, &l, &it)) return none;
     ReplyAct a = none;
     switch (it) {
-    case RR_CONTINUE:
-    case RR_VERIFY:
-        a = send(r, RK_TEXT, it == RR_CONTINUE ? REPLY_PRESET_CONTINUE : REPLY_PRESET_VERIFY, false, new_id, now);
-        fold(r);
-        break;
     case RR_TYPE:
         r->editing_sent = false;
         a.kind = RA_OPEN_IME;
         a.text = r->draft;
         break;
     case RR_SPEAK:
-        if (r->voice != VS_NONE) break;
-        r->voice = VS_RECORDING;
-        r->voice_ms = now;
-        snprintf(r->voice_id, sizeof r->voice_id, "%s", new_id);
-        a.kind = RA_START_VOICE;
-        snprintf(a.id, sizeof a.id, "%s", new_id);
+        a = start_voice(r, new_id, now);
         break;
     case RR_EDIT: {
         const char *text = l.box == RB_QUEUED ? r->sent : r->draft;
@@ -193,13 +191,52 @@ ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, u
         }
         fold(r);
         break;
-    case RR_MATTA:
+    }
+    return a;
+}
+
+/* ↑ is offered when Speak would be: text allowed and no typed reply waiting. */
+static bool can_speak(const Reply *r) { return r->allow_text && !(reply_in_flight(r) && r->sent_typed && !r->draft[0]); }
+
+ReplyHint reply_quick_hint(const Reply *r, ReplyQuick q, bool idle, bool working) {
+    ReplyHint h = {false, false, "", ""};
+    if (!idle && !working) return h;
+    h.show = true;
+    if (q == RQ_SPEAK) {
+        h.before = "hold";
+        h.after = r->draft[0] ? "to keep speaking" : "to speak";
+        h.greyed = !can_speak(r);
+        if (!r->allow_text) h.after = "to speak — not supported";
+    } else if (idle) {
+        h.greyed = !r->allow_text;
+        h.after = h.greyed ? "quick reply — not supported"
+                  : q == RQ_LEFT ? "quick reply \"continue\"" : "quick reply \"further verify\"";
+    } else if (q == RQ_LEFT) {
+        h.greyed = !r->allow_stop;
+        h.after = h.greyed ? "待った! — not supported" : "待った!";
+    } else {
+        h.show = false; /* → while working: reserved */
+    }
+    return h;
+}
+
+ReplyAct reply_quick(Reply *r, ReplyQuick q, bool idle, bool working, const char *new_id, uint64_t now) {
+    ReplyAct a = {RA_NONE, RK_TEXT, "", NULL};
+    ReplyHint h = reply_quick_hint(r, q, idle, working);
+    if (!h.show || h.greyed) return a;
+    if (q == RQ_SPEAK) {
+        a = start_voice(r, new_id, now);
+        if (a.kind == RA_START_VOICE && r->drawer == RD_OPEN) r->drawer = RD_PEEK;
+        return a;
+    }
+    if (idle) {
+        a = send(r, RK_TEXT, q == RQ_LEFT ? REPLY_PRESET_CONTINUE : REPLY_PRESET_VERIFY, false, new_id, now);
+    } else {
         /* The listener drops a queued reply when it stops the agent; keep the words. */
         if (reply_in_flight(r) && r->sent_typed && !r->draft[0]) snprintf(r->draft, sizeof r->draft, "%s", r->sent);
         a = send(r, RK_STOP, "", false, new_id, now);
-        fold(r);
-        break;
     }
+    fold(r);
     return a;
 }
 
