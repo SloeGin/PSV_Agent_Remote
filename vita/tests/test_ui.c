@@ -365,7 +365,65 @@ static void t_draft_box_keep_speaking(void) {
     model_free(&m);
 }
 
+static void t_quick_hint_band(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    session(&m, "claude-a", "{\"state\":\"idle\",\"project\":\"notes\"}");
+    UiView v = {.net=NET_UP, .battery_pct=-1};
+    n_draws = 0;
+    ui_draw(&m, &v, 0);
+    CHECK(!text_seen("quick reply \"continue\""));
+    v.quick = (ReplyHint){true, false, "", "quick reply \"continue\""};
+    n_draws = 0;
+    ui_draw(&m, &v, 0);
+    CHECK(text_seen("quick reply \"continue\""));
+    int live = text_color("quick reply \"continue\"");
+    bool band = false; /* a full-width, semi-transparent rect behind it */
+    for (int i = 0; i < n_draws; i++)
+        if (draws[i].w == SCREEN_W && !draws[i].text[0] && (draws[i].color >> 24) < 0xFF && (draws[i].color >> 24) > 0)
+            band = true;
+    CHECK(band);
+    v.quick = (ReplyHint){true, false, "hold", "to speak"};
+    n_draws = 0;
+    ui_draw(&m, &v, 0);
+    CHECK(text_seen("hold") && text_seen("to speak"));
+    v.quick = (ReplyHint){true, true, "", "quick reply \"continue\""};
+    n_draws = 0;
+    ui_draw(&m, &v, 0);
+    CHECK(text_color("quick reply \"continue\"") != live); /* greyed */
+    model_free(&m);
+}
+
+static void t_peek_shows_listening(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    session(&m, "claude-a", "{\"state\":\"idle\",\"project\":\"notes\"}");
+    m.s[0].reply.drawer = RD_PEEK;
+    m.s[0].reply.voice = VS_RECORDING;
+    UiView v = {.net=NET_UP, .battery_pct=-1, .voice_ok=true, .voice_secs=3, .voice_level=40};
+    draw_drawer(&m, &v);
+    CHECK(text_seen("0:03") && text_seen("release to send"));
+    m.s[0].reply.voice = VS_TRANSCRIBING;
+    draw_drawer(&m, &v);
+    CHECK(text_seen("Transcribing…") && !text_seen("0:03"));
+    model_free(&m);
+}
+
+static void t_session_hints_name_the_stick(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    session(&m, "claude-a", "{\"state\":\"idle\",\"project\":\"notes\"}");
+    m.s[0].reply.drawer = RD_OPEN;
+    UiView v = {.net=NET_UP, .battery_pct=-1, .voice_ok=true};
+    draw_drawer(&m, &v);
+    CHECK(text_seen("L-STICK") && !text_seen("UP/DOWN") && !text_seen("LEFT/RIGHT"));
+    model_free(&m);
+}
+
 int main(void) {
+    RUN(t_quick_hint_band);
+    RUN(t_peek_shows_listening);
+    RUN(t_session_hints_name_the_stick);
     RUN(t_draft_box_keep_speaking);
     RUN(t_speak_row_labels);
     RUN(t_speak_row_recording_and_transcribing);

@@ -454,7 +454,7 @@ static void draw_hints(HintCtx ctx, Mode mode) {
         break;
     case HINT_REPLY:
         x = hint_glyph(x, GLYPH_CROSS, "Choose");
-        x = hint_key(x, "UP/DOWN", "Move");
+        x = hint_key(x, "L-STICK", "Move");
         x = hint_glyph(x, GLYPH_CIRCLE, "Close");
         hint_glyph(x, GLYPH_SQUARE, "Close");
         break;
@@ -466,13 +466,12 @@ static void draw_hints(HintCtx ctx, Mode mode) {
         break;
     case HINT_APPROVAL:
         x = hint_glyph(x, GLYPH_CROSS, "Confirm");
-        x = hint_key(x, "LEFT/RIGHT", "Choose");
-        x = hint_key(x, "L-STICK", "Scroll");
+        x = hint_key(x, "L-STICK", "Choose / Scroll");
         hint_glyph(x, GLYPH_SQUARE, "Hide");
         break;
     case HINT_QUESTION:
         x = hint_glyph(x, GLYPH_CROSS, "Confirm");
-        x = hint_key(x, "UP/DOWN", "Choose");
+        x = hint_key(x, "L-STICK", "Choose");
         x = hint_glyph(x, GLYPH_CIRCLE, "Back");
         hint_glyph(x, GLYPH_SQUARE, "Hide");
         break;
@@ -1334,6 +1333,15 @@ static void draw_reply(const Session *s, const UiView *v, uint64_t now) {
     gfx_round_rect(SHEET_X + 1, sy + 1, SHEET_W - 2, HINT_Y - sy + 20, 13, C_SHEET);
     gfx_round_rect(SCREEN_W / 2 - 18, sy + 5, 36, 3, 1, C_LINE);
 
+    if (!open && r->voice != VS_NONE) { /* ↑+✕: listening shows on the folded bar */
+        draw_reply_header(sy, "VOICE", C_ROSE, "", false, "", false);
+        int cw = gfx_text_width(F_MONO_MED, 11, "VOICE", -1) + 5 + 15;
+        int px = SHEET_X + cw + 10;
+        draw_speak_progress(r, v, px, sy + 3, SHEET_X + SHEET_W - px, "release to send");
+        hit(HIT_REPLY_PEEK, 0, SHEET_X, sy, SHEET_W, PEEK_H);
+        vita2d_disable_clipping();
+        return;
+    }
     if (!open) {
         const char *chip, *title, *side;
         unsigned chip_c;
@@ -1408,6 +1416,23 @@ static void draw_reply(const Session *s, const UiView *v, uint64_t now) {
 
 /* ---------- overlays ---------- */
 
+/* The D-pad quick-action hint: a borderless, semi-transparent band across the
+ * middle of the screen reading "<before> ✕ <after>", muted when it can't fire. */
+#define QUICK_BAND_H 56
+static void draw_quick_band(const UiView *v) {
+    if (!v->quick.show) return;
+    int y = TOP_H + (HINT_Y - TOP_H - QUICK_BAND_H) / 2, size = 20, gap = 10, glyph = 18;
+    gfx_rect(0, y, SCREEN_W, QUICK_BAND_H, RGBA8(0x0A, 0x08, 0x06, 0xB8));
+    const char *before = v->quick.before ? v->quick.before : "", *after = v->quick.after ? v->quick.after : "";
+    int bw = before[0] ? gfx_text_width(F_SANS, size, before, -1) + gap : 0;
+    int w = bw + glyph + gap + gfx_text_width(F_SANS, size, after, -1);
+    int x = (SCREEN_W - w) / 2, ty = y + (QUICK_BAND_H - size) / 2 - 2;
+    unsigned c = v->quick.greyed ? C_MUTED : C_TEXT;
+    if (before[0]) gfx_text(F_SANS, x, ty, c, size, before, -1);
+    gfx_glyph(GLYPH_CROSS, x + bw, y + (QUICK_BAND_H - glyph) / 2, glyph, RGBA8(0x0A, 0x08, 0x06, 0xFF));
+    gfx_text(F_SANS, x + bw + glyph + gap, ty, c, size, after, -1);
+}
+
 static void draw_overlays(const UiView *v, uint64_t now) {
     if (v->banner_project[0] && now < v->banner_until_ms) {
         gfx_panel(PAD, 52, SCREEN_W - 2 * PAD, 44, 9, C_TEAL_DEEP, C_BANNER);
@@ -1480,6 +1505,7 @@ void ui_draw(const Model *m, const UiView *v, uint64_t now) {
         g_hint_reply = model_reply_idle(s) || model_reply_working(s);
         draw_reply(s, v, now);
         draw_hints(reply_open ? HINT_REPLY : reply_peek ? HINT_REPLY_PEEK : HINT_PLAIN, m->mode);
+        draw_quick_band(v);
     }
     draw_overlays(v, now);
 }
