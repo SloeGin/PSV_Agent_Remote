@@ -71,6 +71,7 @@ typedef struct {
 typedef struct {
     bool show, greyed;
     const char *before, *after;
+    bool danger; /* 待った!: drawn red, as its drawer row was */
 } ReplyHint;
 
 extern const char *const REPLY_PRESET_CONTINUE;

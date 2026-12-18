@@ -1293,7 +1293,7 @@ static void draw_reply_header(int sy, const char *chip, unsigned chip_c, const c
     gfx_text(F_MONO, sx, sy + 17, C_MUTED, 12, side, -1);
     if (square) gfx_glyph(GLYPH_SQUARE, sx - 20, sy + 17, 14, C_SHEET);
     int tx = SHEET_X + 16 + cw + 10;
-    text_fit(F_SANS, tx, sy + 13, dim_title ? C_MUTED : C_TEXT, 16, title, sx - 30 - tx, true);
+    if (title[0]) text_fit(F_SANS, tx, sy + 13, dim_title ? C_MUTED : C_TEXT, 16, title, sx - 30 - tx, true);
 }
 
 /* The Speak row while recording (dot, time, level) or waiting for the text. */
@@ -1427,10 +1427,10 @@ static void draw_quick_band(const UiView *v) {
     int bw = before[0] ? gfx_text_width(F_SANS, size, before, -1) + gap : 0;
     int w = bw + glyph + gap + gfx_text_width(F_SANS, size, after, -1);
     int x = (SCREEN_W - w) / 2, ty = y + (QUICK_BAND_H - size) / 2 - 2;
-    unsigned c = v->quick.greyed ? C_MUTED : C_TEXT;
+    unsigned c = v->quick.greyed ? C_MUTED : v->quick.danger ? C_ROSE : C_TEXT;
     if (before[0]) gfx_text(F_SANS, x, ty, c, size, before, -1);
     gfx_glyph(GLYPH_CROSS, x + bw, y + (QUICK_BAND_H - glyph) / 2, glyph, RGBA8(0x0A, 0x08, 0x06, 0xFF));
-    gfx_text(F_SANS, x + bw + glyph + gap, ty, c, size, after, -1);
+    gfx_text(v->quick.danger ? F_SANS_MED : F_SANS, x + bw + glyph + gap, ty, c, size, after, -1);
 }
 
 static void draw_overlays(const UiView *v, uint64_t now) {

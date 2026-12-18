@@ -555,7 +555,7 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
 /* The hint band for the direction held now; none off the session screen, while
  * dimmed or typing, with a decision pending, or for ↓ (reserved for the camera). */
 static void update_quick_hint(App *app, const Actions *a) {
-    ReplyHint none = {false, false, "", ""};
+    ReplyHint none = {false, false, "", "", false};
     app->view.quick = none;
     Session *s = model_current(&app->model);
     if (!a->quick_hint || a->quick_hint == QD_DOWN || !s || s->n_reqs || app->view.dimmed || app->ime != IME_NONE ||

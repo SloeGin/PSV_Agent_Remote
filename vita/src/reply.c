@@ -199,7 +199,7 @@ ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, u
 static bool can_speak(const Reply *r) { return r->allow_text && !(reply_in_flight(r) && r->sent_typed && !r->draft[0]); }
 
 ReplyHint reply_quick_hint(const Reply *r, ReplyQuick q, bool idle, bool working) {
-    ReplyHint h = {false, false, "", ""};
+    ReplyHint h = {false, false, "", "", false};
     if (!idle && !working) return h;
     h.show = true;
     if (q == RQ_SPEAK) {
@@ -214,6 +214,7 @@ ReplyHint reply_quick_hint(const Reply *r, ReplyQuick q, bool idle, bool working
     } else if (q == RQ_LEFT) {
         h.greyed = !r->allow_stop;
         h.after = h.greyed ? "待った! — not supported" : "待った!";
+        h.danger = !h.greyed;
     } else {
         h.show = false; /* → while working: reserved */
     }

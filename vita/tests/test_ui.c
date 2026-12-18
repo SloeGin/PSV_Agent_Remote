@@ -373,7 +373,7 @@ static void t_quick_hint_band(void) {
     n_draws = 0;
     ui_draw(&m, &v, 0);
     CHECK(!text_seen("quick reply \"continue\""));
-    v.quick = (ReplyHint){true, false, "", "quick reply \"continue\""};
+    v.quick = (ReplyHint){true, false, "", "quick reply \"continue\"", false};
     n_draws = 0;
     ui_draw(&m, &v, 0);
     CHECK(text_seen("quick reply \"continue\""));
@@ -383,14 +383,22 @@ static void t_quick_hint_band(void) {
         if (draws[i].w == SCREEN_W && !draws[i].text[0] && (draws[i].color >> 24) < 0xFF && (draws[i].color >> 24) > 0)
             band = true;
     CHECK(band);
-    v.quick = (ReplyHint){true, false, "hold", "to speak"};
+    v.quick = (ReplyHint){true, false, "hold", "to speak", false};
     n_draws = 0;
     ui_draw(&m, &v, 0);
     CHECK(text_seen("hold") && text_seen("to speak"));
-    v.quick = (ReplyHint){true, true, "", "quick reply \"continue\""};
+    v.quick = (ReplyHint){true, true, "", "quick reply \"continue\"", false};
     n_draws = 0;
     ui_draw(&m, &v, 0);
-    CHECK(text_color("quick reply \"continue\"") != live); /* greyed */
+    int grey = text_color("quick reply \"continue\"");
+    CHECK(grey != live); /* greyed */
+    session(&m, "claude-a", "{\"state\":\"running\",\"project\":\"notes\"}");
+    v.quick = reply_quick_hint(&m.s[0].reply, RQ_LEFT, false, true);
+    CHECK(v.quick.danger);
+    n_draws = 0;
+    ui_draw(&m, &v, 0);
+    int matta = text_color("待った!");
+    CHECK(matta != -1 && matta != live && matta != grey); /* red, as the old row was */
     model_free(&m);
 }
 
@@ -403,9 +411,10 @@ static void t_peek_shows_listening(void) {
     UiView v = {.net=NET_UP, .battery_pct=-1, .voice_ok=true, .voice_secs=3, .voice_level=40};
     draw_drawer(&m, &v);
     CHECK(text_seen("0:03") && text_seen("release to send"));
+    CHECK(!text_seen("…")); /* no empty title beside the VOICE chip */
     m.s[0].reply.voice = VS_TRANSCRIBING;
     draw_drawer(&m, &v);
-    CHECK(text_seen("Transcribing…") && !text_seen("0:03"));
+    CHECK(text_seen("Transcribing…") && !text_seen("0:03") && !text_seen("…"));
     model_free(&m);
 }
 
