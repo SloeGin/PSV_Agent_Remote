@@ -224,7 +224,8 @@ hint means the session can't do that action. A short press of a direction does
 nothing.
 
 A new request starts with no option selected and a half-second confirmation
-lockout. The rear panel scrolls/pans without pressing buttons. Any button closes
+lockout. The rear panel only scrolls the conversation and pans its code blocks and tables;
+it never moves a highlight or presses anything. Any button closes
 the capability popup without also activating the page underneath.
 
 Typed replies remain drafts until **Send** is selected. A failed or unconfirmed

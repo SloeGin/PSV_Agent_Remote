@@ -303,7 +303,7 @@ static void t_rear_drag_reports_its_lines(void) {
     f = rear(900, 480, 16); /* finger up on the back */
     Actions a = input_map(&s, &f);
     CHECK(a.scroll_lines >= 1 && a.rear_lines == a.scroll_lines);
-    CHECK(actions_cursor_lines(&a) == -a.scroll_lines); /* on the back, finger up moves the highlight up */
+    CHECK(actions_cursor_lines(&a) == 0); /* the back only scrolls content, never a highlight */
     Actions b;
     memset(&b, 0, sizeof b);
     b.scroll_lines = 2;                                 /* stick / front: unchanged */
@@ -318,6 +318,7 @@ static void t_rear_sideways_drag_pans_where_it_touches(void) {
     f = rear(880, 504, 16);            /* 80 raw units left = 40 screen px */
     Actions a = input_map(&s, &f);
     CHECK(a.touch_pan_px == 40 - 12 && a.scroll_lines == 0);
+    CHECK(actions_menu_pan_px(&a) == 0); /* pans a table, never steps along buttons */
     CHECK(a.touch_x >= 470 && a.touch_x <= 490 && a.touch_y > 0);
     CHECK(!a.tap);
 }

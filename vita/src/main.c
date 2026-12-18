@@ -501,7 +501,7 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
     if (s && !decision && (idle || working) && s->reply.drawer == RD_OPEN) {
         Reply *rp = &s->reply;
         ReplyLayout l = reply_layout(rp, idle, working);
-        int dx = a->sel_dir + drag_steps(&app->reply_drag_acc, a->touch_pan_px);
+        int dx = a->sel_dir + drag_steps(&app->reply_drag_acc, actions_menu_pan_px(a));
         reply_move(rp, &l, actions_cursor_lines(a), dx);
         bool press = a->confirm;
         if (a->tap) {
@@ -529,7 +529,8 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
         if (d) model_move_sel(m, d, now);
     } else {
         if (a->sel_dir) model_move_sel(m, a->sel_dir, now);
-        if (sheet && r->kind == REQ_APPROVAL) app->sheet_delta += a->scroll_lines;
+        /* The rear panel only works on the conversation: not inside a decision sheet. */
+        if (sheet && r->kind == REQ_APPROVAL) app->sheet_delta += a->scroll_lines - a->rear_lines;
         else if (!sheet) app->turn_delta += a->scroll_lines;
     }
     /* A front tap acts on what it lands on, like a phone; options still honour the lockout. */

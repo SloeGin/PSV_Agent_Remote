@@ -163,9 +163,10 @@ Actions input_map(InputState *s, const InputFrame *f) {
     /* Rear: scrolls, and a sideways drag pans the table or code block under the finger; never taps. */
     int rear_x = clampi(f->rear_x, 0, REAR_X_MAX) * SCREEN_W / (REAR_X_MAX + 1);
     int rear_y = (clampi(f->rear_y, REAR_Y_MIN, REAR_Y_MAX) - REAR_Y_MIN) * (SCREEN_H - 1) / (REAR_Y_MAX - REAR_Y_MIN);
-    int before = a.scroll_lines;
+    int before = a.scroll_lines, pan_before = a.touch_pan_px;
     drag(&s->rear, f->rear_down, rear_x, rear_y, true, &a);
     a.rear_lines = a.scroll_lines - before;
+    a.rear_pan_px = a.touch_pan_px - pan_before;
     bool front_tap = drag(&s->front, s->front_enabled && f->front_down, f->front_x, f->front_y, true, &a);
     if (front_tap) {
         a.tap = true;
@@ -175,7 +176,8 @@ Actions input_map(InputState *s, const InputFrame *f) {
     return a;
 }
 
-int actions_cursor_lines(const Actions *a) { return a->scroll_lines - 2 * a->rear_lines; }
+int actions_cursor_lines(const Actions *a) { return a->scroll_lines - a->rear_lines; }
+int actions_menu_pan_px(const Actions *a) { return a->touch_pan_px - a->rear_pan_px; }
 
 bool actions_any(const Actions *a) {
     return a->session_dir || a->scroll_lines || a->sel_dir || a->confirm || a->square || a->toggle_mode || a->sessions ||

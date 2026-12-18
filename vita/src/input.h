@@ -57,6 +57,7 @@ typedef struct {
     int touch_pan_px;    /* front sideways drag this frame; + = finger moved left */
     int touch_x, touch_y; /* where that drag started (front or rear, in screen pixels) */
     int rear_lines;       /* the part of scroll_lines that came from the rear panel */
+    int rear_pan_px;      /* the part of touch_pan_px that came from the rear panel */
     QuickDir quick_hint;  /* quick mode: direction held long enough to show its hint */
     QuickDir quick_fire;  /* quick mode: a fresh ✕ completed this direction this frame */
 } Actions;
@@ -95,10 +96,11 @@ void input_set_front_enabled(InputState *s, bool on);
  * not a confirm. Switching mode forgets any direction being held. */
 void input_set_quick_mode(InputState *s, bool on);
 
-/* Lines to move a highlight or cursor by. Text follows scroll_lines on either
- * panel, but a highlight follows the finger on the back the other way round:
- * finger up on the rear panel moves it up, as if pointing through the Vita. */
+/* Lines to move a highlight or cursor by. The rear panel only scrolls and pans
+ * content (the conversation, code blocks, tables), so its share is left out. */
 int actions_cursor_lines(const Actions *a);
+/* A sideways front drag for stepping along a row of buttons; rear drags only pan. */
+int actions_menu_pan_px(const Actions *a);
 /* A sideways touch drag (touch_pan_px, + = finger moved left) as steps along a row
  * of buttons, one per DRAG_STEP_PX; + = right. *acc carries the remainder. */
 #define DRAG_STEP_PX 60

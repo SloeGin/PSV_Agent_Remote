@@ -28,7 +28,7 @@ ListResult list_handle(SessionList *l, Model *m, const Actions *a, uint64_t now,
     int step = lines ? lines : a->sel_dir;
 
     if (l->confirming) {
-        int steps = drag_steps(&l->drag_acc, a->touch_pan_px);
+        int steps = drag_steps(&l->drag_acc, actions_menu_pan_px(a));
         if (a->back) l->confirming = false;
         else if (a->sel_dir) l->confirm_sel = !l->confirm_sel; /* Keep / Remove sit side by side */
         else if (steps) l->confirm_sel = steps > 0; /* drag right: Remove, left: Keep */
