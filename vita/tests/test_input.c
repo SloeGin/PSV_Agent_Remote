@@ -332,7 +332,167 @@ static void t_drag_steps(void) {
     CHECK(drag_steps(&acc, 59) == 0 && drag_steps(&acc, 1) == -1);
 }
 
+/* ---- quick mode: hold a direction 200 ms, then a fresh ✕ ---- */
+static Actions qstep(InputState *s, uint32_t buttons, uint64_t now) {
+    InputFrame f = idle_frame(now);
+    f.buttons = buttons;
+    return input_map(s, &f);
+}
+
+static void qinit(InputState *s) {
+    input_init(s);
+    input_set_quick_mode(s, true);
+}
+
+static void t_quick_fires_after_hold(void) {
+    InputState s;
+    qinit(&s);
+    Actions a = qstep(&s, BTN_LEFT, 0);
+    CHECK(a.quick_hint == QD_NONE && a.quick_fire == QD_NONE);
+    a = qstep(&s, BTN_LEFT, 199);
+    CHECK(a.quick_hint == QD_NONE);
+    a = qstep(&s, BTN_LEFT, 200);
+    CHECK(a.quick_hint == QD_LEFT && a.quick_fire == QD_NONE);
+    a = qstep(&s, BTN_LEFT | BTN_CROSS, 300);
+    CHECK(a.quick_fire == QD_LEFT && a.quick_hint == QD_LEFT);
+    CHECK(!a.confirm); /* ✕ is consumed by the quick action */
+    a = qstep(&s, BTN_LEFT | BTN_CROSS, 316);
+    CHECK(a.quick_fire == QD_NONE); /* once per press */
+    a = qstep(&s, 0, 332);
+    CHECK(a.quick_hint == QD_NONE);
+}
+
+static void t_quick_short_press_does_nothing(void) {
+    InputState s;
+    qinit(&s);
+    qstep(&s, BTN_UP, 0);
+    Actions a = qstep(&s, BTN_UP, 150);
+    CHECK(a.quick_hint == QD_NONE);
+    a = qstep(&s, 0, 180);
+    CHECK(a.quick_hint == QD_NONE && a.quick_fire == QD_NONE && a.scroll_lines == 0);
+    a = qstep(&s, BTN_CROSS, 400);
+    CHECK(a.quick_fire == QD_NONE && a.confirm);
+}
+
+static void t_quick_cross_before_arming_blocks(void) {
+    InputState s;
+    qinit(&s);
+    qstep(&s, BTN_RIGHT, 0);
+    Actions a = qstep(&s, BTN_RIGHT | BTN_CROSS, 100);
+    CHECK(a.quick_fire == QD_NONE && !a.confirm);
+    a = qstep(&s, BTN_RIGHT | BTN_CROSS, 300); /* armed, but this ✕ came too early */
+    CHECK(a.quick_hint == QD_RIGHT && a.quick_fire == QD_NONE);
+    qstep(&s, BTN_RIGHT, 350);
+    a = qstep(&s, BTN_RIGHT | BTN_CROSS, 400);
+    CHECK(a.quick_fire == QD_RIGHT);
+}
+
+static void t_quick_same_frame_never_fires(void) {
+    InputState s;
+    qinit(&s);
+    Actions a = qstep(&s, BTN_LEFT | BTN_CROSS, 0);
+    CHECK(a.quick_fire == QD_NONE && !a.confirm);
+    a = qstep(&s, BTN_LEFT | BTN_CROSS, 500);
+    CHECK(a.quick_fire == QD_NONE && a.quick_hint == QD_LEFT);
+}
+
+static void t_quick_cross_held_first_blocks(void) {
+    InputState s;
+    qinit(&s);
+    qstep(&s, BTN_CROSS, 0);
+    qstep(&s, BTN_CROSS | BTN_UP, 50);
+    Actions a = qstep(&s, BTN_CROSS | BTN_UP, 400);
+    CHECK(a.quick_fire == QD_NONE && a.quick_hint == QD_UP);
+    qstep(&s, BTN_UP, 420);
+    a = qstep(&s, BTN_UP | BTN_CROSS, 440);
+    CHECK(a.quick_fire == QD_UP);
+}
+
+static void t_quick_released_before_cross(void) {
+    InputState s;
+    qinit(&s);
+    qstep(&s, BTN_LEFT, 0);
+    qstep(&s, BTN_LEFT, 300);
+    qstep(&s, 0, 320);
+    Actions a = qstep(&s, BTN_CROSS, 340);
+    CHECK(a.quick_fire == QD_NONE && a.confirm);
+}
+
+static void t_quick_same_frame_precedence(void) {
+    InputState s;
+    qinit(&s);
+    qstep(&s, BTN_DOWN | BTN_RIGHT | BTN_LEFT | BTN_UP, 0);
+    CHECK(qstep(&s, BTN_DOWN | BTN_RIGHT | BTN_LEFT | BTN_UP, 200).quick_hint == QD_UP);
+    qinit(&s);
+    qstep(&s, BTN_DOWN | BTN_RIGHT | BTN_LEFT, 0);
+    CHECK(qstep(&s, BTN_DOWN | BTN_RIGHT | BTN_LEFT, 200).quick_hint == QD_LEFT);
+    qinit(&s);
+    qstep(&s, BTN_DOWN | BTN_RIGHT, 0);
+    CHECK(qstep(&s, BTN_DOWN | BTN_RIGHT, 200).quick_hint == QD_RIGHT);
+}
+
+static void t_quick_no_takeover(void) {
+    InputState s;
+    qinit(&s);
+    qstep(&s, BTN_LEFT, 0);
+    qstep(&s, BTN_LEFT | BTN_RIGHT, 100); /* second direction: first still wins */
+    CHECK(qstep(&s, BTN_LEFT | BTN_RIGHT, 250).quick_hint == QD_LEFT);
+    qstep(&s, BTN_RIGHT, 300); /* first released: the other does not take over */
+    Actions a = qstep(&s, BTN_RIGHT, 700);
+    CHECK(a.quick_hint == QD_NONE);
+    CHECK(qstep(&s, BTN_RIGHT | BTN_CROSS, 720).quick_fire == QD_NONE);
+    qstep(&s, 0, 740);
+    qstep(&s, BTN_RIGHT, 760);
+    CHECK(qstep(&s, BTN_RIGHT, 960).quick_hint == QD_RIGHT);
+}
+
+static void t_quick_dpad_no_longer_navigates(void) {
+    InputState s;
+    qinit(&s);
+    Actions a = qstep(&s, BTN_UP, 0);
+    CHECK(a.scroll_lines == 0 && a.sel_dir == 0);
+    a = qstep(&s, BTN_RIGHT, 300);
+    CHECK(a.scroll_lines == 0 && a.sel_dir == 0);
+    InputFrame f = idle_frame(400); /* the left stick still does */
+    f.ly = 255;
+    CHECK(input_map(&s, &f).scroll_lines == 1);
+}
+
+static void t_quick_mode_change_resets(void) {
+    InputState s;
+    qinit(&s);
+    qstep(&s, BTN_LEFT, 0);
+    qstep(&s, BTN_LEFT, 300);
+    input_set_quick_mode(&s, false);
+    input_set_quick_mode(&s, true);
+    Actions a = qstep(&s, BTN_LEFT, 600); /* still held from before: does not count */
+    CHECK(a.quick_hint == QD_NONE);
+    CHECK(qstep(&s, BTN_LEFT | BTN_CROSS, 620).quick_fire == QD_NONE);
+    qstep(&s, 0, 640);
+    qstep(&s, BTN_LEFT, 660);
+    CHECK(qstep(&s, BTN_LEFT, 860).quick_hint == QD_LEFT);
+}
+
+static void t_nav_mode_has_no_quick_actions(void) {
+    InputState s;
+    input_init(&s);
+    qstep(&s, BTN_LEFT, 0);
+    Actions a = qstep(&s, BTN_LEFT | BTN_CROSS, 300);
+    CHECK(a.quick_hint == QD_NONE && a.quick_fire == QD_NONE && a.confirm);
+}
+
 int main(void) {
+    RUN(t_quick_fires_after_hold);
+    RUN(t_quick_short_press_does_nothing);
+    RUN(t_quick_cross_before_arming_blocks);
+    RUN(t_quick_same_frame_never_fires);
+    RUN(t_quick_cross_held_first_blocks);
+    RUN(t_quick_released_before_cross);
+    RUN(t_quick_same_frame_precedence);
+    RUN(t_quick_no_takeover);
+    RUN(t_quick_dpad_no_longer_navigates);
+    RUN(t_quick_mode_change_resets);
+    RUN(t_nav_mode_has_no_quick_actions);
     RUN(t_cross_hold_and_release);
     RUN(t_drag_steps);
     RUN(t_tap_release_counts_as_action);

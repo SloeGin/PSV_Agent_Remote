@@ -20,6 +20,47 @@ void input_set_front_enabled(InputState *s, bool on) {
     s->front.down = false;
 }
 
+#define DPAD (BTN_UP | BTN_LEFT | BTN_RIGHT | BTN_DOWN)
+
+void input_set_quick_mode(InputState *s, bool on) {
+    if (s->quick_mode == on) return;
+    s->quick_mode = on;
+    s->quick_dir = QD_NONE;
+    s->quick_blocked = false;
+    s->quick_wait_up = (s->prev_buttons & DPAD) != 0; /* a direction already down does not count */
+}
+
+static uint32_t quick_btn(QuickDir d) {
+    return d == QD_UP ? BTN_UP : d == QD_LEFT ? BTN_LEFT : d == QD_RIGHT ? BTN_RIGHT : d == QD_DOWN ? BTN_DOWN : 0;
+}
+
+/* Strict order: a direction held QUICK_HOLD_MS, then a fresh ✕ while it is
+ * still held. ✕ already down at the direction press, or pressed before the
+ * hold time, blocks until it is released. One direction at a time: ↑ ← → ↓
+ * in a single frame, and no takeover until every direction is up. */
+static void quick(InputState *s, const InputFrame *f, uint32_t pressed, uint32_t released, Actions *a) {
+    uint32_t dirs = f->buttons & DPAD;
+    bool cross = f->buttons & BTN_CROSS;
+    if (s->quick_dir && !(dirs & quick_btn(s->quick_dir))) {
+        s->quick_dir = QD_NONE;
+        s->quick_wait_up = dirs != 0;
+    }
+    if (s->quick_wait_up && !dirs) s->quick_wait_up = false;
+    if (!s->quick_dir && !s->quick_wait_up && dirs) {
+        s->quick_dir = dirs & BTN_UP ? QD_UP : dirs & BTN_LEFT ? QD_LEFT : dirs & BTN_RIGHT ? QD_RIGHT : QD_DOWN;
+        s->quick_since = f->now_ms;
+        s->quick_blocked = cross;
+    }
+    if (released & BTN_CROSS) s->quick_blocked = false;
+    bool armed = s->quick_dir && f->now_ms - s->quick_since >= QUICK_HOLD_MS;
+    if (s->quick_dir && (pressed & BTN_CROSS)) {
+        if (armed && !s->quick_blocked) a->quick_fire = s->quick_dir;
+        else s->quick_blocked = true;
+    }
+    if (armed) a->quick_hint = s->quick_dir;
+    if (dirs) a->confirm = false; /* ✕ with a direction down belongs to the quick action */
+}
+
 /* Fire once when a direction starts, then every period_ms while it is held. */
 static int repeat(int dir, int *held_dir, uint64_t *next, uint64_t now, uint64_t period_ms) {
     if (dir == 0) {
@@ -95,12 +136,13 @@ Actions input_map(InputState *s, const InputFrame *f) {
     int lx = (int)f->lx - 128, ly = (int)f->ly - 128;
     bool lvert = abs(ly) >= abs(lx);
     int vdir = !lvert ? 0 : ly > LSTICK_DEADZONE ? 1 : ly < -LSTICK_DEADZONE ? -1 : 0;
-    if (f->buttons & BTN_DOWN) vdir = 1;
-    if (f->buttons & BTN_UP) vdir = -1;
+    if (!s->quick_mode && (f->buttons & BTN_DOWN)) vdir = 1;
+    if (!s->quick_mode && (f->buttons & BTN_UP)) vdir = -1;
     a.scroll_lines = repeat(vdir, &s->scroll_dir, &s->scroll_next, f->now_ms, SCROLL_REPEAT_MS);
     int hdir = lvert ? 0 : lx > LSTICK_DEADZONE ? 1 : lx < -LSTICK_DEADZONE ? -1 : 0;
-    if (f->buttons & BTN_RIGHT) hdir = 1;
-    if (f->buttons & BTN_LEFT) hdir = -1;
+    if (!s->quick_mode && (f->buttons & BTN_RIGHT)) hdir = 1;
+    if (!s->quick_mode && (f->buttons & BTN_LEFT)) hdir = -1;
+    if (s->quick_mode) quick(s, f, pressed, released, &a);
     a.sel_dir = repeat(hdir, &s->sel_dir, &s->sel_next, f->now_ms, SEL_REPEAT_MS);
 
     /* Right stick: pan the focused table sideways, switch tables up/down. */
@@ -136,7 +178,8 @@ int actions_cursor_lines(const Actions *a) { return a->scroll_lines - 2 * a->rea
 
 bool actions_any(const Actions *a) {
     return a->session_dir || a->scroll_lines || a->sel_dir || a->confirm || a->square || a->toggle_mode || a->sessions ||
-           a->settings || a->back || a->quit || a->tap || a->pan_px || a->table_dir || a->touch_pan_px;
+           a->settings || a->back || a->quit || a->tap || a->pan_px || a->table_dir || a->touch_pan_px ||
+           a->quick_hint || a->quick_fire;
 }
 
 int drag_steps(int *acc, int pan_px) {

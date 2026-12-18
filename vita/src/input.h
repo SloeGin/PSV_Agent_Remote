@@ -38,6 +38,10 @@ typedef struct {
     uint64_t now_ms;
 } InputFrame;
 
+/* D-pad quick actions on the session screen: hold a direction, then press ✕. */
+typedef enum { QD_NONE = 0, QD_UP, QD_LEFT, QD_RIGHT, QD_DOWN } QuickDir;
+#define QUICK_HOLD_MS 200 /* a direction counts as held, not pressed, after this */
+
 typedef struct {
     int session_dir;
     bool held; /* physical input still down; modal dismissal waits for release */
@@ -53,6 +57,8 @@ typedef struct {
     int touch_pan_px;    /* front sideways drag this frame; + = finger moved left */
     int touch_x, touch_y; /* where that drag started (front or rear, in screen pixels) */
     int rear_lines;       /* the part of scroll_lines that came from the rear panel */
+    QuickDir quick_hint;  /* quick mode: direction held long enough to show its hint */
+    QuickDir quick_fire;  /* quick mode: a fresh ✕ completed this direction this frame */
 } Actions;
 
 typedef struct {
@@ -70,6 +76,11 @@ typedef struct {
     uint64_t table_next;
     TouchDrag front, rear;
     bool front_enabled;
+    bool quick_mode;
+    QuickDir quick_dir;    /* direction being held, armed after QUICK_HOLD_MS */
+    uint64_t quick_since;
+    bool quick_blocked;    /* ✕ was down too early: it must be released first */
+    bool quick_wait_up;    /* all directions must be released before one counts */
 } InputState;
 
 void input_init(InputState *s);
@@ -77,6 +88,11 @@ Actions input_map(InputState *s, const InputFrame *f);
 
 /* Settings switch: with the front panel off it neither scrolls nor taps. */
 void input_set_front_enabled(InputState *s, bool on);
+
+/* Quick mode (session screen): the D-pad stops scrolling and selecting and
+ * drives quick_hint / quick_fire instead; ✕ pressed with a direction down is
+ * not a confirm. Switching mode forgets any direction being held. */
+void input_set_quick_mode(InputState *s, bool on);
 
 /* Lines to move a highlight or cursor by. Text follows scroll_lines on either
  * panel, but a highlight follows the finger on the back the other way round:
