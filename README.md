@@ -26,10 +26,10 @@ Claude. See [Codex support and limitations](docs/codex-integration.md) and
 
 - **Remote decisions.** Read command or file-change requests, approve or deny
   them, or answer the agent's questions. Available controls depend on the agent.
-- **Replies and stop.** Continue an idle session with a preset or typed message,
-  queue a reply while it works, or request a stop. Delivery progress appears on
+- **Replies and stop.** Continue an idle session with a D-pad quick reply or a
+  typed message, queue a reply while it works, or request a stop. Delivery progress appears on
   the Vita.
-- **Voice replies.** Hold ✕ on **Speak** and talk; a computer running the VS Code
+- **Voice replies.** Hold ↑ then ✕ (or ✕ on **Speak**) and talk; a computer running the VS Code
   extension transcribes it with whisper.cpp, and the text arrives as a draft you
   check before sending. See [voice replies](vscode-extension/README.md#voice-replies).
 - **Readable conversations.** View your prompt and the agent's latest answer with
@@ -196,8 +196,10 @@ once connected. The Vita and computer must use the same broker.
 |---|---|
 | L / R | Previous / next session |
 | SELECT | Session list: ✕ open, □ remove, △ view the highlighted session's capabilities |
-| Left stick up/down, D-pad up/down, vertical drag | Scroll or move through a list |
-| D-pad left/right, left stick left/right | Choose an option |
+| Left stick up/down, vertical drag | Scroll or move through a list |
+| Left stick left/right | Choose an option |
+| D-pad, then ✕ (session screen) | Quick actions; see below |
+| D-pad (session list, settings, dialogs) | Move the highlight |
 | Right stick | Pan wide tables/code; switch the table being panned |
 | Sideways drag on a table/code block | Pan horizontally |
 | Front touch tap | Press a tab, option, list row or button |
@@ -206,6 +208,21 @@ once connected. The Vita and computer must use the same broker.
 | △ | Toggle sofa/desk on the main screen; show capabilities in the session list |
 | START | Settings: brokers, sound, touch, dimming, exit |
 
+On the session screen the D-pad gives quick actions. Hold a direction until a
+hint appears across the middle of the screen (0.2 s), then press ✕ while still
+holding it:
+
+| Hold | Session idle | Session working |
+|---|---|---|
+| ↑ | Hold ✕ to speak (or keep speaking into the draft) | Same |
+| ← | Reply "Continue." | 待った! (stop) |
+| → | Reply "Verify your work further before you finish." | — |
+
+Only that order fires: pressing ✕ first, together with the direction, or before
+the hint appears does nothing until ✕ is released and pressed again. A greyed
+hint means the session can't do that action. A short press of a direction does
+nothing.
+
 A new request starts with no option selected and a half-second confirmation
 lockout. The rear panel scrolls/pans without pressing buttons. Any button closes
 the capability popup without also activating the page underneath.
@@ -213,8 +230,8 @@ the capability popup without also activating the page underneath.
 Typed replies remain drafts until **Send** is selected. A failed or unconfirmed
 reply shows **NOT CONFIRMED** and preserves typed text.
 
-To speak a reply, highlight **Speak** in the reply drawer, hold ✕ while talking
-(up to 30 seconds) and release. The transcript is added to the draft; nothing is
+To speak a reply, hold ↑ and then hold ✕ while talking (or highlight **Speak**
+in the reply drawer and hold ✕), up to 30 seconds, and release. The transcript is added to the draft; nothing is
 sent until you select **Send**. Hold ✕ on **Keep speaking** in the draft to add
 more. Speak is dimmed when no computer on the broker can transcribe, and the
 Vita's microphone is unmuted only while you hold ✕.
