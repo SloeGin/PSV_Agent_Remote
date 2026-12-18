@@ -247,7 +247,7 @@ static void voice_start(App *app, Session *s, const char *vid, uint64_t now) {
     app->view.voice_level = app->view.voice_secs = 0;
 }
 
-/* ✕ released (or the time is up, or the drawer went away): send it, or drop a tap. */
+/* ✕ released (or the time is up, or the session changed): send it, or drop a tap. */
 static void voice_finish(App *app, bool send, uint64_t now) {
     if (!app->rec.on) return;
     voice_drain(app);
@@ -280,7 +280,7 @@ static void voice_pump(App *app, const Actions *a, uint64_t now) {
     app->view.voice_level = mic_level();
     app->view.voice_secs = (int)((now - app->rec.start_ms) / 1000);
     wake(app, now);
-    if (!a->cross_down || now - app->rec.start_ms >= VOICE_MAX_MS || cur != s || s->reply.drawer != RD_OPEN)
+    if (!a->cross_down || now - app->rec.start_ms >= VOICE_MAX_MS || cur != s)
         voice_finish(app, true, now);
 }
 
@@ -486,6 +486,18 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
         if (decision) model_toggle_sheet(m, now);
         else if (s) reply_square(&s->reply, idle, working, now);
     }
+    /* D-pad quick actions: a direction held, then ✕ (input.c checks the order). */
+    if (a->quick_fire && s && !decision && (idle || working)) {
+        bool known = a->quick_fire == QD_UP || a->quick_fire == QD_LEFT || a->quick_fire == QD_RIGHT;
+        if (known) {
+            ReplyQuick q = a->quick_fire == QD_UP ? RQ_SPEAK : a->quick_fire == QD_LEFT ? RQ_LEFT : RQ_RIGHT;
+            char id[24];
+            new_reply_id(id);
+            ReplyAct act = reply_quick(&s->reply, q, idle, working, id, now);
+            run_reply_act(app, s, &act, now);
+        }
+        return;
+    }
     if (s && !decision && (idle || working) && s->reply.drawer == RD_OPEN) {
         Reply *rp = &s->reply;
         ReplyLayout l = reply_layout(rp, idle, working);
@@ -538,6 +550,19 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
         model_activate(m, now, &o);
         send_outcome(app, &o, now);
     }
+}
+
+/* The hint band for the direction held now; none off the session screen, while
+ * dimmed or typing, with a decision pending, or for ↓ (reserved for the camera). */
+static void update_quick_hint(App *app, const Actions *a) {
+    ReplyHint none = {false, false, "", ""};
+    app->view.quick = none;
+    Session *s = model_current(&app->model);
+    if (!a->quick_hint || a->quick_hint == QD_DOWN || !s || s->n_reqs || app->view.dimmed || app->ime != IME_NONE ||
+        app->list.open || app->settings.open)
+        return;
+    ReplyQuick q = a->quick_hint == QD_UP ? RQ_SPEAK : a->quick_hint == QD_LEFT ? RQ_LEFT : RQ_RIGHT;
+    app->view.quick = reply_quick_hint(&s->reply, q, model_reply_idle(s), model_reply_working(s));
 }
 
 static void handle_list_actions(App *app, const Actions *in, uint64_t now) {
@@ -664,6 +689,8 @@ int main(void) {
         }
 
         if (input.front_enabled != (app.cfg.front_touch != 0)) input_set_front_enabled(&input, app.cfg.front_touch);
+        /* The D-pad gives quick actions on the session screen and navigates everywhere else. */
+        input_set_quick_mode(&input, app.ime == IME_NONE && !app.list.open && !app.settings.open);
         InputFrame frame = read_input(now);
         Actions a = input_map(&input, &frame);
         bool quit = false;
@@ -717,6 +744,7 @@ int main(void) {
         }
         update_scrolls(&app, now);
         voice_pump(&app, &a, now);
+        update_quick_hint(&app, &a);
         app.view.voice_ok = model_transcribers(&app.model) > 0;
 
         int connected = net_connected_index();

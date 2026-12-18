@@ -29,6 +29,7 @@ typedef struct {
     bool voice_ok;    /* a computer on the broker can transcribe: Speak is live */
     int voice_level;  /* 0-100 while recording */
     int voice_secs;   /* seconds recorded so far */
+    ReplyHint quick;  /* D-pad quick-action hint band; show = false for none */
 } UiView;
 
 bool ui_init(void);
