@@ -18,6 +18,7 @@ The Kiro-shaped snapshot is translated by adapters/kiro.py; this module keeps no
 Codex or agent-native approval semantics of its own.
 """
 
+import base64
 import json
 import os
 import signal
@@ -26,6 +27,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import photos
 from .rpc import NativeError, Peer, RpcError
 
 # ACP method names. session/* are standard; _kiro/* are negotiated extensions.
@@ -90,6 +92,7 @@ class AcpConnection:
         self._echoed_user: str | None = None
         # Pending agent-to-client permission requests, keyed by JSON-RPC id.
         self._permissions: dict = {}
+        self.supports_images = False  # set by initialize
         self._process = self._spawn(kiro_cli, engine, agent)
         try:
             self.peer = self._make_peer()
@@ -171,7 +174,7 @@ class AcpConnection:
 
     def _initialize(self):
         try:
-            self.peer.call({"method": M_INITIALIZE, "params": {
+            result = self.peer.call({"method": M_INITIALIZE, "params": {
                 "protocolVersion": PROTOCOL_VERSION,
                 "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
                                        "terminal": False},
@@ -179,6 +182,9 @@ class AcpConnection:
             }}, timeout=START_TIMEOUT_S)
         except NativeError as error:
             raise self._start_error("Kiro ACP agent did not complete initialize") from error
+        caps = result.get("agentCapabilities") if isinstance(result, dict) else None
+        prompt = caps.get("promptCapabilities") if isinstance(caps, dict) else None
+        self.supports_images = isinstance(prompt, dict) and prompt.get("image") is True
 
     def _new_session(self):
         result = self.peer.call({"method": M_SESSION_NEW, "params": {
@@ -305,7 +311,7 @@ class AcpConnection:
             "requests": [{"id": rid, "params": params} for rid, params in self._permissions.items()],
         }
 
-    def start(self, text: str, message_id: str) -> str | None:
+    def start(self, text: str, message_id: str, image: Path | None = None) -> str | None:
         """Idle reply: start a turn. Returns a turn id the bridge confirms later.
 
         session/prompt is a request that settles only at turn end, so it is sent
@@ -316,14 +322,19 @@ class AcpConnection:
             return None
         # A new turn: drop the previous one (the Vita shows the last exchange only)
         # and echo the prompt locally, since Kiro does not stream it back.
-        self._turn_items = [{"k": "you", "t": text}]
+        prompt = [{"type": "text", "text": text}] if text else []
+        if image is not None:
+            prompt.append({"type": "image", "mimeType": "image/jpeg",
+                           "data": base64.b64encode(Path(image).read_bytes()).decode()})
+        shown = photos.turn_text(text) if image is not None else text
+        self._turn_items = [{"k": "you", "t": shown}]
         self._echoed_user = text
         self._turn_id = message_id
         self._turn_active = True
         self._prompt_key, self._prompt_inbox = self.peer.begin({
             "method": M_SESSION_PROMPT, "params": {
                 "sessionId": self.session_id,
-                "prompt": [{"type": "text", "text": text}],
+                "prompt": prompt,
                 "_meta": {"kiro": {"clientMessageId": message_id}},
             }})
         return message_id

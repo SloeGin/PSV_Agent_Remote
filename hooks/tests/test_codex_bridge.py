@@ -17,7 +17,7 @@ class Native:
 
     def __init__(self, raw):
         self.raw = raw
-        self.answers, self.starts, self.stops = [], [], []
+        self.answers, self.starts, self.stops, self.images = [], [], [], []
         self.fail_after_start = False
 
     def snapshot(self): return deepcopy(self.raw)
@@ -26,8 +26,9 @@ class Native:
         self.answers.append((request, response))
         self.raw["requests"] = []
 
-    def start(self, text, message_id):
+    def start(self, text, message_id, image=None):
         self.starts.append((text, message_id))
+        self.images.append(image)
         self.raw = state(status="inProgress")
         self.raw["turns"][0]["turnId"] = "new-turn"
         if self.fail_after_start:
@@ -275,3 +276,55 @@ def test_dismissal_file_kept_means_still_hidden(tmp_path):
     clock[0] += 31
     bridge.tick()
     assert topics.status(sid) not in bus.retained
+
+
+import base64
+
+from psv_remote import photos
+
+JPEG = b"\xff\xd8\xff\xe0" + b"x" * 40
+
+
+def photo_reply(rid, text="look", photo=JPEG):
+    return encode({"id": rid, "kind": "text", "text": text,
+                   "photo": {"mime": "image/jpeg", "data": base64.b64encode(photo).decode()}})
+
+
+def latest_status(bus, sid):
+    out = None
+    for topic, payload, _ in bus.published:
+        if topic == topics.status(sid) and payload:
+            out = json.loads(payload)
+    return out
+
+
+def test_codex_status_declares_photos(setup):
+    bridge, bus, _, _ = setup
+    assert latest_status(bus, bridge.session.sid)["capabilities"]["photo"] is True
+
+
+def test_photo_reply_reaches_codex_as_a_saved_file(setup, tmp_path, monkeypatch):
+    monkeypatch.setattr(photos, "PHOTO_DIR", tmp_path / "photos")
+    bridge, bus, native, _ = setup
+    native.raw = state(status="completed")
+    bridge.on_message(topics.reply(bridge.session.sid), photo_reply("p1"))
+    [path] = list((tmp_path / "photos").glob("*.jpg"))
+    assert native.starts[0][0] == "look" and native.images == [path] and path.read_bytes() == JPEG
+
+
+def test_invalid_photo_reply_fails_without_starting(setup):
+    bridge, bus, native, _ = setup
+    native.raw = state(status="completed")
+    bridge.on_message(topics.reply(bridge.session.sid), photo_reply("p1", photo=b"nope"))
+    assert not native.starts and progress(bus, bridge.session.sid)[-1] == "failed"
+
+
+def test_queued_photo_reply_keeps_its_photo(setup, tmp_path, monkeypatch):
+    monkeypatch.setattr(photos, "PHOTO_DIR", tmp_path / "photos")
+    bridge, bus, native, _ = setup
+    native.raw = state(status="inProgress")
+    bridge.on_message(topics.reply(bridge.session.sid), photo_reply("p1", text=""))
+    assert bridge.queued and not native.starts
+    native.raw = state(status="completed")
+    bridge.tick()
+    assert native.starts[0][0] == "" and native.images[0] is not None

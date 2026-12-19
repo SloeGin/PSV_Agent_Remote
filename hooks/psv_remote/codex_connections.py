@@ -34,6 +34,11 @@ def _same_request(state, request):
         raise RpcError("Request has changed or was answered on the computer")
 
 
+def _image_items(image):
+    """A photo from the Vita as Codex user input: a local image, after the text."""
+    return [{"type": "localImage", "path": str(image)}] if image is not None else []
+
+
 class IPCRouter:
     """Initialized local coordination connection; never claims a thread."""
 
@@ -153,10 +158,11 @@ class FrontendIPC(IPCRouter):
                 "conversationId": self.thread_id, "requestId": request["id"], "response": response})
         raise RpcError("Unsupported native request")
 
-    def start(self, text, message_id):
+    def start(self, text, message_id, image=None):
         state = self.snapshot()
         if session_view(state).state != "idle":
             raise RpcError("Codex is not idle")
+        items = ([{"type": "text", "text": text, "text_elements": []}] if text else []) + _image_items(image)
         restore = {"id": message_id, "text": text, "cwd": state.get("cwd", ""),
                    "createdAt": int(time.time() * 1000), "context": {
                        "prompt": text, "addedFiles": [], "fileAttachments": [], "imageAttachments": [],
@@ -164,7 +170,7 @@ class FrontendIPC(IPCRouter):
         response = self._call("thread-follower-start-turn", {
             "conversationId": self.thread_id, "turnStart": {
                 "request": {"threadId": self.thread_id, "clientUserMessageId": message_id,
-                            "input": [{"type": "text", "text": text, "text_elements": []}]},
+                            "input": items},
                 "context": {"restoreMessage": restore, "attachments": [], "inheritThreadSettings": True}}})
         return response["result"]["result"]["turn"]["id"]
 
@@ -289,11 +295,12 @@ class AppServer(AppServerClient):
         _same_request(self.snapshot(force=True), request)
         self.peer.send({"id": request["id"], "result": response})
 
-    def start(self, text, message_id):
+    def start(self, text, message_id, image=None):
         if session_view(self.snapshot(force=True)).state != "idle":
             raise RpcError("Codex is not idle")
+        items = ([{"type": "text", "text": text}] if text else []) + _image_items(image)
         result = self._call("turn/start", {"threadId": self.thread_id, "clientUserMessageId": message_id,
-                                           "input": [{"type": "text", "text": text}]})
+                                           "input": items})
         self.last_fetch = 0
         return result["turn"]["id"]
 

@@ -16,7 +16,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
-from . import remote, topics
+from . import photos, remote, topics
 from .bus import Bus, BusError
 from .rpc import NativeError, RpcError
 from .config import Config
@@ -65,6 +65,10 @@ class AgentProfile:
     def deliver_busy_reply(self, bridge, message) -> None:
         """Handle a reply that arrived while the session was not idle."""
         raise NotImplementedError
+
+    def photo_supported(self, native) -> bool:
+        """Whether a reply's photo can reach this agent."""
+        return False
 
     def after_respond(self, bridge, request, message) -> None:
         """Hook after a permission answer is sent. Default: nothing extra."""
@@ -221,8 +225,21 @@ class Bridge:
         # must not replay a prompt or interrupt into a later turn.
         rid = message["id"]
         self.ledger.mark(rid)
+        image = None
+        if message["kind"] == "text" and message.get("photo"):
+            # Never deliver the words without their photo.
+            try:
+                if not self.profile.photo_supported(self.native):
+                    raise OSError("this agent takes no images")
+                image = photos.save(self.session.sid, rid, message["photo"], photos.PHOTO_DIR)
+            except OSError:
+                self._reply_state(rid, "failed")
+                self._clear_reply()
+                return
         try:
-            if message["kind"] == "text":
+            if image is not None:
+                turn = self.native.start(message["text"], "psv-" + rid, image=image)
+            elif message["kind"] == "text":
                 turn = self.native.start(message["text"], "psv-" + rid)
             else:
                 turn = self.native.stop(self.view.active_turn) if self.view.active_turn else None
@@ -248,7 +265,7 @@ class Bridge:
         if self._still_dismissed():
             return
         summary = next((item["t"] for item in reversed(self.view.items) if item["k"] == "assistant"), "")
-        capabilities = self.profile.capabilities
+        capabilities = {**self.profile.capabilities, "photo": self.profile.photo_supported(self.native)}
         status = (self.view.state, self.view.cwd, summary, capabilities)
         if status != self.last_status or self.clock() - self.last_publish >= 30:
             remote.publish_status(self.bus, self.session, self.view.state, summary, capabilities)
@@ -324,6 +341,11 @@ class Bridge:
                 self._clear_reply()
             return
         if rid in self.ledger.seen():
+            return
+        if kind == "invalid":  # a photo that can't be delivered fails the whole reply
+            self.ledger.mark(rid)
+            self._reply_state(rid, "failed")
+            self._clear_reply()
             return
         if self.delivery is not None:
             if self.delivery.message["id"] != rid:

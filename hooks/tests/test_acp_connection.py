@@ -53,6 +53,7 @@ def conn(events=(), session_id="s1"):
     c._echoed_user = None
     c._permissions = {}
     c._process = None
+    c.supports_images = False
     c.peer = FakePeer(events)
     return c
 
@@ -287,3 +288,36 @@ def test_stderr_goes_to_a_file_not_a_pipe(monkeypatch):
     # A pipe nobody reads fills up and blocks kiro-cli; a file never does.
     assert seen["stderr"] is not subprocess.PIPE and hasattr(seen["stderr"], "seek")
     assert str(c._start_error("fallback")) == "Kiro CLI is not logged in; run `kiro-cli login`"
+
+
+import base64
+
+
+class InitPeer(FakePeer):
+    def __init__(self, result):
+        super().__init__()
+        self.result = result
+
+    def call(self, message, timeout=5):
+        return self.result
+
+
+def test_initialize_reads_image_support():
+    for result, expected in (({"agentCapabilities": {"promptCapabilities": {"image": True}}}, True),
+                             ({"agentCapabilities": {"promptCapabilities": {}}}, False),
+                             ({}, False)):
+        c = conn()
+        c.peer = InitPeer(result)
+        c._initialize()
+        assert c.supports_images is expected
+
+
+def test_start_with_image_sends_an_image_block(tmp_path):
+    jpg = tmp_path / "p.jpg"
+    jpg.write_bytes(b"\xff\xd8\xffdata")
+    c = conn()
+    c.start("look", "psv-1", image=jpg)
+    assert c.peer.sent[-1]["params"]["prompt"] == [
+        {"type": "text", "text": "look"},
+        {"type": "image", "mimeType": "image/jpeg", "data": base64.b64encode(b"\xff\xd8\xffdata").decode()}]
+    assert c.snapshot()["items"][0]["t"] == "look [photo]"

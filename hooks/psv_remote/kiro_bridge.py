@@ -48,6 +48,9 @@ class KiroProfile(AgentProfile):
             return "stopped"
         return None
 
+    def photo_supported(self, native):
+        return bool(getattr(native, "supports_images", False))
+
     def deliver_busy_reply(self, bridge, message):
         # Steer the active turn; delivery is then confirmed like a text turn.
         rid = message["id"]
@@ -55,6 +58,10 @@ class KiroProfile(AgentProfile):
             bridge.ledger.mark(bridge.queued["id"])
             bridge._reply_state(bridge.queued["id"], "cancelled")
             bridge.queued = None
+        if message.get("photo"):  # steering carries text only: a photo waits for the turn to end
+            bridge.queued = message
+            bridge._reply_state(rid, "queued")
+            return
         turn = bridge.native.steer(message["text"], "psv-" + rid)
         if not isinstance(turn, str) or not turn:
             # No active turn to steer (it just ended). Fall back to a fresh turn.

@@ -29,6 +29,9 @@ class CodexProfile(AgentProfile):
             return None
         return "delivered" if kind == "text" else "stopped"
 
+    def photo_supported(self, native):
+        return True  # both connections take a localImage input item
+
     def deliver_busy_reply(self, bridge, message):
         # Queue one text reply; a newer reply replaces it. Delivered when idle.
         rid = message["id"]

@@ -80,3 +80,37 @@ def test_frontend_disables_controls_when_stream_version_changes():
                         "version": 12, "params": {"hostId": "local", "conversationId": "native"}}])
     with pytest.raises(NativeError):
         native.snapshot()
+
+
+from pathlib import Path
+
+
+def idle_state():
+    return state(status="completed")
+
+
+def test_app_server_start_sends_local_image_after_text(monkeypatch):
+    native = app()
+    calls = []
+    monkeypatch.setattr(native, "snapshot", lambda force=False: idle_state())
+    monkeypatch.setattr(native, "_call", lambda method, params: calls.append((method, params)) or {"turn": {"id": "t"}})
+    native.start("look", "psv-1", image=Path("/p.jpg"))
+    assert calls[0][1]["input"] == [{"type": "text", "text": "look"}, {"type": "localImage", "path": "/p.jpg"}]
+    calls.clear()
+    native.start("look", "psv-2")
+    assert calls[0][1]["input"] == [{"type": "text", "text": "look"}]
+    calls.clear()
+    native.start("", "psv-3", image=Path("/p.jpg"))
+    assert calls[0][1]["input"] == [{"type": "localImage", "path": "/p.jpg"}]
+
+
+def test_frontend_start_sends_local_image_after_text(monkeypatch):
+    native = frontend([])
+    calls = []
+    monkeypatch.setattr(native, "snapshot", lambda: idle_state())
+    monkeypatch.setattr(native, "_call", lambda method, params, timeout=5: calls.append((method, params)) or
+                        {"result": {"result": {"turn": {"id": "t"}}}})
+    native.start("look", "psv-1", image=Path("/p.jpg"))
+    request = calls[0][1]["turnStart"]["request"]
+    assert request["input"] == [{"type": "text", "text": "look", "text_elements": []},
+                                {"type": "localImage", "path": "/p.jpg"}]

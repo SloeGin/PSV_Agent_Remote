@@ -40,7 +40,8 @@ class Native:
 
     def __init__(self, raw):
         self.raw = raw
-        self.answers, self.starts, self.steers, self.stops = [], [], [], []
+        self.answers, self.starts, self.steers, self.stops, self.images = [], [], [], [], []
+        self.supports_images = False
 
     def snapshot(self): return deepcopy(self.raw)
 
@@ -48,8 +49,9 @@ class Native:
         self.answers.append((request, response))
         self.raw["requests"] = []
 
-    def start(self, text, message_id):
+    def start(self, text, message_id, image=None):
         self.starts.append((text, message_id))
+        self.images.append(image)
         self.raw = snap(state="running", requests=[], active=message_id)
         return message_id
 
@@ -98,7 +100,8 @@ def test_session_announces_kiro_identity_and_capabilities(setup):
     bridge, bus, _, _ = setup
     status = published_status(bus, bridge.session.sid)
     assert status["agent"] == "kiro"
-    assert status["capabilities"] == {"approval": True, "questions": False, "reply": True, "stop": True}
+    assert status["capabilities"] == {"approval": True, "questions": False, "reply": True, "stop": True,
+                                      "photo": False}  # this fake Kiro doesn't take images
     assert bridge.session.sid.startswith("kiro-")
 
 
@@ -289,3 +292,48 @@ def test_end_survives_publish_failure(tmp_path):
     native = Native(snap(state="idle", requests=[]))
     kiro_run(lambda: RemovedOnVita(fail_clears=True), native, Config(state_dir=tmp_path, wait_timeout_s=5),
              "host", sleep=lambda s: None)  # returns instead of raising or hanging
+
+
+import base64
+
+from psv_remote import photos
+
+JPEG = b"\xff\xd8\xff\xe0" + b"y" * 40
+
+
+def photo_reply(rid, text="look"):
+    return encode({"id": rid, "kind": "text", "text": text,
+                   "photo": {"mime": "image/jpeg", "data": base64.b64encode(JPEG).decode()}})
+
+
+def test_kiro_without_images_fails_photo_replies(setup):
+    bridge, bus, native, _ = setup
+    native.raw = snap(state="idle", requests=[])
+    bridge.tick()
+    bridge.on_message(topics.reply(bridge.session.sid), photo_reply("p1"))
+    assert not native.starts and progress(bus, bridge.session.sid)[-1] == "failed"
+
+
+def test_kiro_with_images_declares_and_sends_them(setup, tmp_path, monkeypatch):
+    monkeypatch.setattr(photos, "PHOTO_DIR", tmp_path / "photos")
+    bridge, bus, native, _ = setup
+    native.supports_images = True
+    native.raw = snap(state="idle", requests=[])
+    bridge.tick()
+    assert published_status(bus, bridge.session.sid)["capabilities"]["photo"] is True
+    bridge.on_message(topics.reply(bridge.session.sid), photo_reply("p1"))
+    [path] = list((tmp_path / "photos").glob("*.jpg"))
+    assert native.images == [path]
+
+
+def test_busy_photo_reply_waits_instead_of_steering(setup, tmp_path, monkeypatch):
+    monkeypatch.setattr(photos, "PHOTO_DIR", tmp_path / "photos")
+    bridge, bus, native, _ = setup
+    native.supports_images = True
+    native.raw = snap(state="running", requests=[], active="t1")
+    bridge.tick()
+    bridge.on_message(topics.reply(bridge.session.sid), photo_reply("p1"))
+    assert not native.steers and bridge.queued and progress(bus, bridge.session.sid)[-1] == "queued"
+    native.raw = snap(state="idle", requests=[])
+    bridge.tick()
+    assert native.images and native.images[0] is not None
