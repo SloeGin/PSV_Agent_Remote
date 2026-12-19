@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import deferred, topics
+from . import deferred, photos, topics
 from .bus import Bus, BusError
 from .config import Config
 from .pending import _safe
@@ -50,10 +50,11 @@ _parse = parse_reply
 
 
 class Listener:
-    def __init__(self, bus: Bus, sid: str, state_dir: Path):
+    def __init__(self, bus: Bus, sid: str, state_dir: Path, photo_dir: Path = photos.PHOTO_DIR):
         self.bus = bus
         self._sid = sid
         self._dir = Path(state_dir)
+        self._photo_dir = Path(photo_dir)
         self.working: bool | None = None  # None until the first status arrives
         self.ended = False                # the session's status was cleared
         self.queued: dict | None = None
@@ -73,17 +74,34 @@ class Listener:
     def _clear_reply(self) -> None:
         self.bus.publish(topics.reply(self._sid), b"", retain=True, qos=1)
 
-    def _deliver(self, msg: dict) -> str:
+    def _deliver(self, msg: dict) -> str | None:
         self.queued = None
         self._mark_seen(msg["id"])
+        text, shown = msg["text"], msg["text"]
+        if msg.get("photo"):
+            try:
+                path = photos.save(self._sid, msg["id"], msg["photo"], self._photo_dir)
+            except OSError:  # never deliver the words without their photo
+                self._fail(msg["id"])
+                return None
+            line = photos.claude_line(path)
+            text = f"{text}\n\n{line}" if text else line
+            shown = photos.turn_text(msg["text"])
         try:  # delivering matters more than reporting it
             self._state(msg["id"], "delivered")
             self._clear_reply()
-            turn = {"items": [{"k": "you", "t": msg["text"][:2000]}], "ts": int(time.time())}
+            turn = {"items": [{"k": "you", "t": shown[:2000]}], "ts": int(time.time())}
             self.bus.publish(topics.turn(self._sid), json.dumps(turn, ensure_ascii=False).encode(), retain=True)
         except BusError:
             pass
-        return FRAME + msg["text"]
+        return FRAME + text
+
+    def _fail(self, rid: str) -> None:
+        try:
+            self._state(rid, "failed")
+            self._clear_reply()
+        except BusError:
+            pass
 
     # ---- events ----
 
@@ -122,6 +140,10 @@ class Listener:
                 self._clear_reply()
             return None
         if msg["id"] in self._seen():
+            return None
+        if msg["kind"] == "invalid":  # a photo that can't be delivered fails the whole reply
+            self._mark_seen(msg["id"])
+            self._fail(msg["id"])
             return None
         self._state(msg["id"], "received")
         if msg["kind"] == "stop":

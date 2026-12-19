@@ -24,8 +24,12 @@ def _session(event: dict, env: Mapping[str, str]) -> remote.Session:
     return remote.Session(event["session_id"], event.get("cwd", ""), "vscode" if "vscode" in entry else "cli")
 
 
+# Declared explicitly so the Vita offers photos only to hooks that can deliver them.
+CAPABILITIES = {"approval": True, "questions": True, "reply": True, "stop": True, "photo": True}
+
+
 def _publish_status(bus: Bus, event: dict, env: Mapping[str, str], state: str, summary: str = "") -> None:
-    remote.publish_status(bus, _session(event, env), state, summary)
+    remote.publish_status(bus, _session(event, env), state, summary, CAPABILITIES)
 
 
 def _publish_turn(bus: Bus, event: dict, items: list[dict] | None = None) -> None:

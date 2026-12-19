@@ -37,7 +37,23 @@ def _save(path: Path, settings: dict) -> None:
     path.write_text(json.dumps(settings, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+# Lets Claude open the photos sent from the Vita without a permission prompt.
+PHOTO_RULE = "Read(~/.cache/psv-agent-remote/photos/**)"
+
+
+def _strip_photo_rule(settings: dict) -> None:
+    permissions = settings.get("permissions")
+    if not isinstance(permissions, dict) or not isinstance(permissions.get("allow"), list):
+        return
+    permissions["allow"] = [rule for rule in permissions["allow"] if rule != PHOTO_RULE]
+    if not permissions["allow"]:
+        del permissions["allow"]
+    if not permissions:
+        del settings["permissions"]
+
+
 def _strip(settings: dict) -> None:
+    _strip_photo_rule(settings)
     hooks = settings.get("hooks", {})
     for event in list(hooks):
         kept = []
@@ -73,6 +89,7 @@ def install(settings_path: Path, python: str, hook: str, wait_timeout_s: int = 1
         if event in LISTEN_EVENTS:
             entries.append({"type": "command", "command": listen, "asyncRewake": True, "timeout": LISTEN_TIMEOUT_S})
         hooks.setdefault(event, []).append({"matcher": MATCHERS.get(event, ""), "hooks": entries})
+    settings.setdefault("permissions", {}).setdefault("allow", []).append(PHOTO_RULE)
     _save(settings_path, settings)
 
 

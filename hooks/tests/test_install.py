@@ -1,6 +1,6 @@
 import json
 
-from install import install, uninstall
+from install import PHOTO_RULE, install, uninstall
 
 OTHER = {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "say hi"}]}]}
 
@@ -77,3 +77,22 @@ def test_reinstall_is_idempotent(tmp_path):
     install(p, "/py", "/h/psv_hook.py")
     s = json.loads(p.read_text())
     assert len(_listeners(s, "SessionStart")) == 1 and len(_listeners(s, "UserPromptSubmit")) == 1
+
+
+def test_photo_read_rule(tmp_path):
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]}}))
+    install(p, "/py", "/h/psv_hook.py")
+    install(p, "/py", "/h/psv_hook.py")
+    assert PHOTO_RULE == "Read(~/.cache/psv-agent-remote/photos/**)"
+    assert json.loads(p.read_text())["permissions"]["allow"] == ["Bash(ls)", PHOTO_RULE]
+    uninstall(p, "/h/psv_hook.py")
+    assert json.loads(p.read_text())["permissions"]["allow"] == ["Bash(ls)"]
+
+
+def test_photo_rule_uninstall_drops_empty_permissions(tmp_path):
+    p = tmp_path / "settings.json"
+    p.write_text("{}")
+    install(p, "/py", "/h/psv_hook.py")
+    uninstall(p, "/h/psv_hook.py")
+    assert "permissions" not in json.loads(p.read_text())

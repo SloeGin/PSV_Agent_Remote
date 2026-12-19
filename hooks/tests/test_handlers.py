@@ -411,3 +411,9 @@ def test_approval_offline_defers_nothing(cfg):
           "tool_name": "Bash", "tool_input": {"command": "ls"}}
     handle_event(ev, factory_failing, cfg, {})
     assert deferred.take(cfg.state_dir, "s1") == []
+
+
+def test_claude_status_declares_photos(bus, cfg):
+    handle_event({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": "/x/p"}, lambda: bus, cfg, {})
+    assert status_of(bus)["capabilities"] == {"approval": True, "questions": True, "reply": True,
+                                              "stop": True, "photo": True}

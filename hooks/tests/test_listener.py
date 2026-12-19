@@ -3,7 +3,9 @@ import json
 import pytest
 
 from fakebus import FakeBus
-from psv_remote import topics
+import base64
+
+from psv_remote import photos, topics
 from psv_remote.listener import FRAME, Listener, stop_flag
 
 SID = "s1"
@@ -33,7 +35,7 @@ def bus():
 
 @pytest.fixture
 def lis(bus, tmp_path):
-    return Listener(bus, SID, tmp_path)
+    return Listener(bus, SID, tmp_path, photo_dir=tmp_path / "photos")
 
 
 def put_reply(bus, payload):
@@ -294,3 +296,53 @@ def test_failed_flush_keeps_updates_for_the_next_connection(tmp_path):
     with pytest.raises(BusError):
         _flush_deferred(FlakyBus(), tmp_path, SID)
     assert [json.loads(p)["state"] for _, p in deferred.take(tmp_path, SID)] == ["idle"]
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"x" * 60
+
+
+def photo_reply(rid, text="", photo=JPEG):
+    msg = {"id": rid, "kind": "text", "text": text,
+           "photo": {"mime": "image/jpeg", "data": base64.b64encode(photo).decode()}}
+    return json.dumps(msg).encode()
+
+
+def saved(tmp_path):
+    return sorted((tmp_path / "photos").glob("*.jpg"))
+
+
+def test_photo_reply_delivers_path_line(bus, lis, tmp_path):
+    lis.on_status(st("idle"))
+    text = lis.on_reply(photo_reply("p1", "look"))
+    [path] = saved(tmp_path)
+    assert path.read_bytes() == JPEG
+    assert text == FRAME + "look\n\n" + photos.claude_line(path)
+    turn = json.loads(bus.retained[topics.turn(SID)])
+    assert turn["items"][0]["t"] == "look [photo]"
+    assert states(bus)[-1] == "delivered"
+
+
+def test_photo_only_reply(bus, lis, tmp_path):
+    lis.on_status(st("idle"))
+    text = lis.on_reply(photo_reply("p1"))
+    [path] = saved(tmp_path)
+    assert text == FRAME + photos.claude_line(path)
+    assert json.loads(bus.retained[topics.turn(SID)])["items"][0]["t"] == "[photo]"
+
+
+def test_invalid_photo_fails(bus, lis, tmp_path):
+    lis.on_status(st("idle"))
+    put_reply(bus, photo_reply("p1", "look", photo=b"not a jpeg"))
+    assert lis.on_reply(photo_reply("p1", "look", photo=b"not a jpeg")) is None
+    assert states(bus)[-1] == "failed"
+    assert bus.retained.get(REPLY) in (None, b"")
+    assert saved(tmp_path) == []
+
+
+def test_queued_photo_reply_delivers_on_idle(bus, lis, tmp_path):
+    lis.on_status(st("running"))
+    assert lis.on_reply(photo_reply("p1", "later")) is None
+    assert saved(tmp_path) == []  # nothing on disk until it's delivered
+    text = lis.on_status(st("idle"))
+    [path] = saved(tmp_path)
+    assert text.endswith(photos.claude_line(path))
