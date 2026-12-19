@@ -6,10 +6,10 @@
   --brand:#ffb35c;
 }
 [data-theme="codex"] {
-  --bg:#0d1512; --panel:#111b17; --bar:#0f1e19; --sheet:#101915;
-  --line:#1f362d; --line2:#192b24; --tabon:#172b22; --hintbg:#0a130e;
-  --text:#e7f3ed; --text2:#bed3c7; --muted:#8da99a; --dim:#597466;
-  --brand:#10A37F;
+  --bg:#101112; --panel:#191a1c; --bar:#1e1f21; --sheet:#161719;
+  --line:#393b3e; --line2:#2b2d30; --tabon:#303236; --hintbg:#0c0d0e;
+  --text:#f1f2f3; --text2:#c7c9cd; --muted:#a1a5ab; --dim:#81868d;
+  --brand:#ffffff;
 }
 [data-theme="kiro"] {
   --bg:#120f17; --panel:#19141f; --bar:#1b1524; --sheet:#171221;

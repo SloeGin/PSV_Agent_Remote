@@ -108,15 +108,15 @@ static void t_theme_switch_preserves_semantic_colors_and_body(void) {
         model_select(&m, agent, 0);
         n_draws = n_icon_lines = icon_draws = 0;
         ui_draw(&m, &v, 0);
-        unsigned brand = agent ? RGBA8(0x10,0xa3,0x7f,255) : RGBA8(0xff,0xb3,0x5c,255);
+        unsigned brand = agent ? RGBA8(0xff,0xff,0xff,255) : RGBA8(0xff,0xb3,0x5c,255);
         CHECK(text_is("AGENT", brand) && text_is("REMOTE", brand));
         CHECK(text_is("Heading", brand) && text_is("inline", brand));
         CHECK(text_is("YOU", RGBA8(0xe8,0x7a,0x90,255)));
         CHECK(text_is("SOFA", RGBA8(0xe8,0x7a,0x90,255)));
-        CHECK(text_is("ordinary ", agent ? RGBA8(0xbe,0xd3,0xc7,255) : RGBA8(0xc9,0xbb,0xa9,255)));
-        CHECK(text_is("strong", agent ? RGBA8(0xe7,0xf3,0xed,255) : RGBA8(0xf1,0xe6,0xd6,255)));
+        CHECK(text_is("ordinary ", agent ? RGBA8(0xc7,0xc9,0xcd,255) : RGBA8(0xc9,0xbb,0xa9,255)));
+        CHECK(text_is("strong", agent ? RGBA8(0xf1,0xf2,0xf3,255) : RGBA8(0xf1,0xe6,0xd6,255)));
         CHECK(n_icon_lines == 0 && icon_draws == 0); /* no Agent icon on the main page */
-        CHECK(draws[0].color == (agent ? RGBA8(0x0d,0x15,0x12,255) : RGBA8(0x17,0x12,0x0f,255)));
+        CHECK(draws[0].color == (agent ? RGBA8(0x10,0x11,0x12,255) : RGBA8(0x17,0x12,0x0f,255)));
         bool you_line = false;
         for (int i = 0; i < n_draws; i++)
             if (draws[i].w == 3 && draws[i].color == RGBA8(0x61,0x33,0x3c,255)) you_line = true;
@@ -146,9 +146,9 @@ static void t_list_icons_and_modal_capabilities(void) {
     snprintf(l.tooltip_sid, sizeof l.tooltip_sid, "%s", m.s[1].sid);
     n_draws = 0;
     ui_draw_sessions(&m, &l, &v, 0);
-    unsigned muted = RGBA8(0x8d,0xa9,0x9a,255);
+    unsigned muted = RGBA8(0xa1,0xa5,0xab,255);
     CHECK(text_is("Codex · Available controls for this session.", muted));
-    CHECK(text_is("SUPPORTED", RGBA8(0x10,0xa3,0x7f,255)));
+    CHECK(text_is("SUPPORTED", RGBA8(0xff,0xff,0xff,255)));
     CHECK(text_is("UNSUPPORTED", muted) && text_is("UNVERIFIED", muted));
     CHECK(ui_hit_test(50,110).kind == HIT_NONE); /* no tap through to a row */
     CHECK(m.cur == 0 && m.mode == MODE_SOFA);
@@ -194,8 +194,8 @@ static void t_app_pages_and_highlighted_agent_popup_are_independent(void) {
             n_draws = 0;
             ui_draw_sessions(&m, &l, &v, 0);
             CHECK(text_is("AGENT", app)); /* title bar stays application colored */
-            unsigned brand = highlighted ? RGBA8(0x10,0xa3,0x7f,255) : RGBA8(0xff,0xb3,0x5c,255);
-            unsigned panel = highlighted ? RGBA8(0x0f,0x1e,0x19,255) : RGBA8(0x21,0x1a,0x15,255);
+            unsigned brand = highlighted ? RGBA8(0xff,0xff,0xff,255) : RGBA8(0xff,0xb3,0x5c,255);
+            unsigned panel = highlighted ? RGBA8(0x1e,0x1f,0x21,255) : RGBA8(0x21,0x1a,0x15,255);
             CHECK(text_is("SUPPORTED", brand));
             CHECK(rect_is(100, 95, 760, 324, panel));
             CHECK(rect_is(0, 514, SCREEN_W, 30, RGBA8(0x11,0x14,0x0c,255)));
@@ -203,7 +203,7 @@ static void t_app_pages_and_highlighted_agent_popup_are_independent(void) {
         }
         n_draws = 0;
         ui_draw(&m, &v, 0);
-        unsigned brand = current ? RGBA8(0x10,0xa3,0x7f,255) : RGBA8(0xff,0xb3,0x5c,255);
+        unsigned brand = current ? RGBA8(0xff,0xff,0xff,255) : RGBA8(0xff,0xb3,0x5c,255);
         CHECK(text_is("AGENT", brand)); /* returning to the conversation restores its Agent */
         CHECK(text_is("YOU", RGBA8(0xe8,0x7a,0x90,255)));
     }
