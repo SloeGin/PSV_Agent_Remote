@@ -15,10 +15,13 @@
 #include <vita2d.h>
 
 #include "audio.h"
+#include "camera.h"
+#include "camscreen.h"
 #include "config.h"
 #include "input.h"
 #include "model.h"
 #include "net.h"
+#include "photo.h"
 #include "protocol.h"
 #include "screen.h"
 #include "mic.h"
@@ -166,6 +169,8 @@ typedef struct {
         uint64_t start_ms;
         int16_t buf[VOICE_CHUNK_SAMPLES];
     } rec;
+    CamScreen cam;               /* the camera screen, for the session in cam.sid */
+    const uint32_t *cam_frozen;  /* the shot being reviewed */
 } App;
 
 static void show_toast(App *app, const char *msg, uint64_t now) {
@@ -293,6 +298,63 @@ static void show_voice_outcome(App *app, VoiceOutcome o, const char *error, uint
     else if (o == VO_ERROR) show_toast(app, error, now);
 }
 
+/* ---------- camera ---------- */
+
+static void open_camera(App *app, const Session *s, uint64_t now) {
+    camscreen_open(&app->cam, s->sid);
+    app->cam_frozen = NULL;
+    if (!camera_start()) {
+        camscreen_interrupt(&app->cam);
+        show_toast(app, "Camera unavailable", now);
+    }
+}
+
+static void close_camera(App *app) {
+    camscreen_interrupt(&app->cam);
+    camera_stop();
+    app->cam_frozen = NULL;
+}
+
+static void run_reply_act(App *app, Session *s, const ReplyAct *a, uint64_t now);
+
+/* ✕ on the frozen shot: encode it small enough to send and hand it to the reply. */
+static void use_photo(App *app, uint64_t now) {
+    Session *s = model_find(&app->model, app->cam.sid);
+    uint8_t *jpeg = NULL;
+    size_t len = 0;
+    if (!s || !app->cam_frozen) return;
+    if (!photo_encode_fit(app->cam_frozen, CAMERA_W, CAMERA_H, camera_jpeg, NULL, &jpeg, &len)) {
+        show_toast(app, "Photo too large to send", now);
+        return;
+    }
+    uint32_t *thumb = malloc(PHOTO_THUMB_W * PHOTO_THUMB_H * 4);
+    if (thumb) photo_thumb(app->cam_frozen, CAMERA_W, CAMERA_H, thumb);
+    Photo *p = photo_new(jpeg, len, thumb);
+    if (!p) return;
+    char id[24];
+    new_reply_id(id);
+    ReplyAct act = reply_photo_attach(&s->reply, p, id, now);
+    run_reply_act(app, s, &act, now);
+}
+
+static void handle_camera_actions(App *app, const Actions *a, uint64_t now) {
+    switch (camscreen_input(&app->cam, a)) {
+    case CA_FREEZE:
+        app->cam_frozen = camera_freeze();
+        if (!app->cam_frozen) app->cam.state = CAM_LIVE; /* no frame yet: keep the preview */
+        break;
+    case CA_USE:
+        use_photo(app, now);
+        close_camera(app);
+        break;
+    case CA_CANCEL:
+        close_camera(app);
+        break;
+    default:
+        break;
+    }
+}
+
 static void run_reply_act(App *app, Session *s, const ReplyAct *a, uint64_t now) {
     if (a->kind == RA_PUBLISH || a->kind == RA_WITHDRAW) {
         if (!publish_reply(s->sid, a) && a->kind == RA_PUBLISH) {
@@ -306,6 +368,8 @@ static void run_reply_act(App *app, Session *s, const ReplyAct *a, uint64_t now)
         voice_start(app, s, a->id, now);
     } else if (a->kind == RA_TOAST) {
         show_toast(app, a->text, now);
+    } else if (a->kind == RA_OPEN_CAMERA) {
+        open_camera(app, s, now);
     }
 }
 
@@ -495,9 +559,9 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
     }
     /* D-pad quick actions: a direction held, then ✕ (input.c checks the order). */
     if (a->quick_fire && s && !decision && (idle || working)) {
-        bool known = a->quick_fire == QD_UP || a->quick_fire == QD_LEFT || a->quick_fire == QD_RIGHT;
-        if (known) {
-            ReplyQuick q = a->quick_fire == QD_UP ? RQ_SPEAK : a->quick_fire == QD_LEFT ? RQ_LEFT : RQ_RIGHT;
+        if (a->quick_fire != QD_NONE) {
+            ReplyQuick q = a->quick_fire == QD_UP ? RQ_SPEAK : a->quick_fire == QD_LEFT ? RQ_LEFT :
+                           a->quick_fire == QD_RIGHT ? RQ_RIGHT : RQ_PHOTO;
             char id[24];
             new_reply_id(id);
             ReplyAct act = reply_quick(&s->reply, q, idle, working, id, now);
@@ -515,7 +579,7 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
             Hit h = ui_hit_test(a->tap_x, a->tap_y);
             if (h.kind == HIT_TAB) model_select(m, h.index, now);
             else if (h.kind == HIT_REPLY_PEEK) reply_square(rp, idle, working, now);
-            else if (h.kind == HIT_REPLY_ROW) reply_select(rp, h.index / 4, h.index % 4), press = true;
+            else if (h.kind == HIT_REPLY_ROW) reply_select(rp, h.index / 8, h.index % 8), press = true;
         }
         if (a->back) reply_back(rp, now);
         else if (press && rp->drawer == RD_OPEN) {
@@ -563,7 +627,7 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
 /* The D-pad gives quick actions on the session screen, but moves the highlight
  * in an open reply drawer, a pending decision, the session list, settings and dialogs. */
 static bool dpad_quick(App *app) {
-    if (app->ime != IME_NONE || app->list.open || app->settings.open) return false;
+    if (app->ime != IME_NONE || app->list.open || app->settings.open || app->cam.state != CAM_CLOSED) return false;
     Session *s = model_current(&app->model);
     if (!s) return true;
     if (s->n_reqs) return false;
@@ -572,15 +636,16 @@ static bool dpad_quick(App *app) {
 }
 
 /* The hint band for the direction held now; none off the session screen, while
- * dimmed or typing, with a decision pending, or for ↓ (reserved for the camera). */
+ * dimmed or typing, or with a decision pending. */
 static void update_quick_hint(App *app, const Actions *a) {
     ReplyHint none = {false, false, "", "", false};
     app->view.quick = none;
     Session *s = model_current(&app->model);
-    if (!a->quick_hint || a->quick_hint == QD_DOWN || !s || s->n_reqs || app->view.dimmed || app->ime != IME_NONE ||
-        app->list.open || app->settings.open)
+    if (!a->quick_hint || !s || s->n_reqs || app->view.dimmed || app->ime != IME_NONE ||
+        app->list.open || app->settings.open || app->cam.state != CAM_CLOSED)
         return;
-    ReplyQuick q = a->quick_hint == QD_UP ? RQ_SPEAK : a->quick_hint == QD_LEFT ? RQ_LEFT : RQ_RIGHT;
+    ReplyQuick q = a->quick_hint == QD_UP ? RQ_SPEAK : a->quick_hint == QD_LEFT ? RQ_LEFT :
+                   a->quick_hint == QD_RIGHT ? RQ_RIGHT : RQ_PHOTO;
     app->view.quick = reply_quick_hint(&s->reply, q, model_reply_idle(s), model_reply_working(s));
 }
 
@@ -728,7 +793,9 @@ int main(void) {
                 if (was_dimmed && frame.front_down) app.wake_touch = true;
                 wake(&app, now);
             }
-            if (!was_dimmed) {
+            if (app.cam.state != CAM_CLOSED) {
+                if (active) handle_camera_actions(&app, &a, now); /* the camera screen takes every key */
+            } else if (!was_dimmed) {
                 if (app.list.open) handle_list_actions(&app, &a, now);
                 else if (active && app.settings.open) quit = handle_settings_actions(&app, &a, now);
                 else if (active) handle_main_actions(&app, &a, now);
@@ -745,6 +812,7 @@ int main(void) {
                                : app.cfg.n_brokers ? &app.cfg.brokers[app.cfg.active] : NULL;
         if (broker_switched(app.broker_last, broker)) {
             voice_finish(&app, false, now);
+            if (app.cam.state != CAM_CLOSED) close_camera(&app);
             model_clear(&app.model);
             app.list.cursor = 0;
             app.list.confirming = false;
@@ -761,6 +829,18 @@ int main(void) {
             ReplyAct t = reply_tick(&s->reply, now);
             if (t.kind == RA_WITHDRAW) publish_reply(s->sid, &t);
             if (reply_voice_timed_out(&s->reply, now)) show_toast(&app, "Transcription timed out", now);
+        }
+        if (app.cam.state != CAM_CLOSED) { /* a decision, or the session gone, closes the camera */
+            Session *cs = model_find(&app.model, app.cam.sid);
+            if (!cs || cs->n_reqs > 0) close_camera(&app);
+        }
+        app.view.camera = app.cam.state != CAM_CLOSED;
+        app.view.cam_state = app.cam.state;
+        app.view.cam_live = app.view.camera ? camera_frame() : NULL;
+        app.view.cam_frozen = app.cam_frozen;
+        if (app.view.camera) { /* framing a shot is activity: don't dim under it */
+            app.last_activity = now;
+            app.view.dimmed = false;
         }
         update_scrolls(&app, now);
         voice_pump(&app, &a, now);

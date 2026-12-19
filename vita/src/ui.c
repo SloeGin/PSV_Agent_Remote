@@ -1241,13 +1241,23 @@ static const char *reply_box_text(const Reply *r, const ReplyLayout *l) {
     return l->box == RB_DRAFT ? r->draft : r->sent;
 }
 
+/* The photo the box shows: the draft's, or the queued reply's. */
+static const Photo *reply_box_photo(const Reply *r, const ReplyLayout *l) {
+    return l->box == RB_DRAFT ? r->photo : l->box == RB_QUEUED ? r->sent_photo : NULL;
+}
+
+#define RBOX_THUMB_GAP 12
 static int reply_box_h(const Reply *r, const ReplyLayout *l, int *n_text) {
     *n_text = 0;
     if (l->box == RB_NONE) return 0;
     const char *t = reply_box_text(r, l);
-    int n = layout_wrap(t, (int)strlen(t), SHEET_W - 28 - 28, measure_sans, NULL, g_rbox_lines, RBOX_TEXT_LINES + 1);
+    bool photo = reply_box_photo(r, l) != NULL;
+    int tw = SHEET_W - 28 - 28 - (photo ? PHOTO_THUMB_W + RBOX_THUMB_GAP : 0);
+    int n = layout_wrap(t, (int)strlen(t), tw, measure_sans, NULL, g_rbox_lines, RBOX_TEXT_LINES + 1);
     *n_text = n < 1 ? 1 : n > RBOX_TEXT_LINES ? RBOX_TEXT_LINES : n;
-    return 6 + 10 + 14 + *n_text * 27 + 8 + RBOX_BTN_H + 10;
+    int body = *n_text * 27;
+    if (photo && body < PHOTO_THUMB_H + 4) body = PHOTO_THUMB_H + 4;
+    return 6 + 10 + 14 + body + 8 + RBOX_BTN_H + 10;
 }
 
 /* What the one-line peek says: a chip, a line of text and a note on the right. */
@@ -1283,7 +1293,7 @@ static void reply_peek_line(const Reply *r, uint64_t now, const char **chip, uns
     if (fresh && r->status == RS_IGNORED) { *chip = "待った!", *chip_c = C_DIM, *title = stop ? "Already idle" : "Reply not sent"; return; }
     if (fresh && r->status == RS_CANCELLED) { *chip = "REPLY", *chip_c = C_DIM, *title = "Reply withdrawn"; return; }
     *chip = "DRAFT";
-    *title = r->draft;
+    *title = r->draft[0] || !r->photo ? r->draft : "Photo attached";
     *side = "Show";
 }
 
@@ -1368,16 +1378,16 @@ static void draw_reply(const Session *s, const UiView *v, uint64_t now) {
         ReplyItem it = l.rows[i];
         if (it == RR_SPEAK && r->voice != VS_NONE) {
             draw_speak_progress(r, v, x, y, w, "release to send");
-            hit(HIT_REPLY_ROW, i * 4, x, y, w, RROW_H);
+            hit(HIT_REPLY_ROW, i * 8, x, y, w, RROW_H);
             continue;
         }
         unsigned label_c = it == RR_SPEAK && !v->voice_ok ? C_MUTED : C_TEXT;
         gfx_text(F_SANS, x + 16, y + 10, label_c, BODY_SIZE, reply_item_label(it), -1);
-        const char *note = it == RR_TYPE ? "keyboard" : it == RR_SPEAK ? "hold" : "";
+        const char *note = it == RR_TYPE ? "keyboard" : it == RR_SPEAK ? "hold" : it == RR_PHOTO ? "camera" : "";
         int nx = x + w - 16 - gfx_text_width(F_MONO, 12, note, -1) - (on ? 26 : 0);
         gfx_text(F_MONO, nx, y + 14, C_MUTED, 12, note, -1);
         if (on) gfx_glyph(GLYPH_CROSS, x + w - 30, y + 14, 14, C_TABON);
-        hit(HIT_REPLY_ROW, i * 4, x, y, w, RROW_H);
+        hit(HIT_REPLY_ROW, i * 8, x, y, w, RROW_H);
     }
     if (pending) {
         bool queued = l.box == RB_QUEUED;
@@ -1386,13 +1396,22 @@ static void draw_reply(const Session *s, const UiView *v, uint64_t now) {
         gfx_text_spaced(F_MONO_MED, x + 14, by + 10, queued ? C_AMBER : C_MUTED, 10, 1,
                         queued ? "QUEUED · SENDS WHEN THIS TURN ENDS" : "DRAFT");
         const char *t = reply_box_text(r, &l);
-        int ty = by + 26;
+        const Photo *photo = reply_box_photo(r, &l);
+        int ty = by + 26, tx = x + 14, tw = w - 28;
+        if (photo) {
+            if (photo->thumb) gfx_image(tx, ty, PHOTO_THUMB_W, PHOTO_THUMB_H, photo->thumb, PHOTO_THUMB_W, PHOTO_THUMB_H);
+            else gfx_rect(tx, ty, PHOTO_THUMB_W, PHOTO_THUMB_H, C_LINE2);
+            tx += PHOTO_THUMB_W + RBOX_THUMB_GAP;
+            tw -= PHOTO_THUMB_W + RBOX_THUMB_GAP;
+        }
+        int text_top = ty;
         for (int k = 0; k < n_text; k++, ty += 27) {
             bool last = k == n_text - 1;
             const LineSpan *sp = &g_rbox_lines[k];
-            if (last) text_fit(F_SANS, x + 14, ty, C_TEXT, BODY_SIZE, t + sp->start, w - 28, false);
-            else gfx_text(F_SANS, x + 14, ty, C_TEXT, BODY_SIZE, t + sp->start, sp->len);
+            if (last) text_fit(F_SANS, tx, ty, C_TEXT, BODY_SIZE, t + sp->start, tw, false);
+            else gfx_text(F_SANS, tx, ty, C_TEXT, BODY_SIZE, t + sp->start, sp->len);
         }
+        if (photo && ty < text_top + PHOTO_THUMB_H + 4) ty = text_top + PHOTO_THUMB_H + 4;
         int gap = 8, bw = (w - 28 - gap * (l.n_box - 1)) / l.n_box, btn_y = ty + 8;
         if (!queued && r->voice != VS_NONE) { /* Keep speaking: the same line as the Speak row */
             gfx_panel(x + 14, btn_y, w - 28, RBOX_BTN_H, 9, C_LINE, C_TABON);
@@ -1411,7 +1430,7 @@ static void draw_reply(const Session *s, const UiView *v, uint64_t now) {
                 tx += 21;
             }
             gfx_text(F_SANS, tx, btn_y + (RBOX_BTN_H - 14) / 2 - 3, on ? C_BG : C_TEXT2, 14, lab, -1);
-            hit(HIT_REPLY_ROW, l.n_rows * 4 + c, bx, btn_y, bw, RBOX_BTN_H);
+            hit(HIT_REPLY_ROW, l.n_rows * 8 + c, bx, btn_y, bw, RBOX_BTN_H);
         }
     }
     vita2d_disable_clipping();
@@ -1474,7 +1493,45 @@ static void use_session_theme(const Model *m) {
     gfx_rect(0, 0, SCREEN_W, SCREEN_H, C_BG);
 }
 
+/* The camera: the preview (or the frozen shot) at the left, the keys at the right. */
+static void draw_camera(const UiView *v, uint64_t now) {
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 255));
+    const int px = 16, py = (SCREEN_H - 510) / 2, pw = 680, ph = 510;
+    const uint32_t *frame = v->cam_state == CAM_FROZEN ? v->cam_frozen : v->cam_live;
+    if (frame) {
+        gfx_image(px, py, pw, ph, frame, 640, 480);
+    } else {
+        const char *t = "Starting camera…";
+        gfx_text(F_SANS, px + (pw - gfx_text_width(F_SANS, 18, t, -1)) / 2, py + ph / 2 - 10, C_MUTED, 18, t, -1);
+    }
+    int cx = px + pw + 32, y = py + 40;
+    bool frozen = v->cam_state == CAM_FROZEN;
+    gfx_text_spaced(F_MONO_MED, cx, y, C_MUTED, 11, 1, frozen ? "PHOTO" : "CAMERA");
+    y += 40;
+    typedef struct { const char *key; Glyph glyph; const char *label; } CamKey;
+    CamKey rows[3];
+    int n = 0;
+    if (frozen) {
+        rows[n++] = (CamKey){NULL, GLYPH_CROSS, "Use photo"};
+        rows[n++] = (CamKey){"R", GLYPH_CROSS, "Retake"};
+    } else {
+        rows[n++] = (CamKey){"R", GLYPH_CROSS, "Shoot"};
+    }
+    rows[n++] = (CamKey){NULL, GLYPH_CIRCLE, "Cancel"};
+    for (int i = 0; i < n; i++, y += 48) {
+        if (rows[i].key) gfx_text(F_MONO_MED, cx, y, C_TEXT, 18, rows[i].key, -1);
+        else gfx_glyph(rows[i].glyph, cx, y + 2, 18, RGBA8(0, 0, 0, 255));
+        gfx_text(F_SANS, cx + 34, y, C_TEXT, 18, rows[i].label, -1);
+    }
+    draw_overlays(v, now);
+}
+
 void ui_draw(const Model *m, const UiView *v, uint64_t now) {
+    if (v->camera) {
+        g_n_hits = 0;
+        draw_camera(v, now);
+        return;
+    }
     use_session_theme(m);
     g_n_hits = 0;
     g_hint_table = false;

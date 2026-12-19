@@ -38,6 +38,7 @@ add_executable(${PROJECT_NAME}
   src/reply.c
   src/photo.c
   src/camscreen.c
+  src/camera.c
   src/view.c
   src/outbox.c
   src/reconnect.c
@@ -76,6 +77,7 @@ target_link_libraries(${PROJECT_NAME}
   SceSysmodule_stub
   SceCtrl_stub
   SceTouch_stub
+  SceCamera_stub
   ScePgf_stub
   ScePvf_stub
   SceCommonDialog_stub

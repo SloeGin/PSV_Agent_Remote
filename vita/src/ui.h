@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "camscreen.h"
 #include "config.h"
 #include "model.h"
 #include "net.h"
@@ -30,6 +31,9 @@ typedef struct {
     int voice_level;  /* 0-100 while recording */
     int voice_secs;   /* seconds recorded so far */
     ReplyHint quick;  /* D-pad quick-action hint band; show = false for none */
+    bool camera;      /* the camera screen covers everything */
+    CamState cam_state;
+    const uint32_t *cam_live, *cam_frozen; /* 640x480 ABGR; live is NULL until the first frame */
 } UiView;
 
 bool ui_init(void);
@@ -45,7 +49,7 @@ void ui_draw_sessions(const Model *m, const SessionList *l, const UiView *v, uin
 /* What a front-panel tap at (x, y) lands on, from the last draw. */
 typedef enum {
     HIT_NONE, HIT_TAB, HIT_PEEK, HIT_OPTION, HIT_LIST_ROW, HIT_DIALOG, HIT_SETTING, HIT_TABLE,
-    HIT_REPLY_ROW, /* index = line * 4 + col */
+    HIT_REPLY_ROW, /* index = line * 8 + col */
     HIT_REPLY_PEEK
 } HitKind;
 typedef struct {

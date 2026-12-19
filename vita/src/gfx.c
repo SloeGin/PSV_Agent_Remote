@@ -236,3 +236,65 @@ void gfx_clip(int x0, int y0, int x1, int y1) {
     ClipRect r = clip_rect(x0, y0, x1, y1, SCREEN_W, SCREEN_H);
     vita2d_set_clip_rectangle(r.x0, r.y0, r.x1, r.y1);
 }
+
+/* ---------- images ---------- */
+
+#define GFX_IMAGES 4
+static struct {
+    vita2d_texture *tex;
+    int w, h;
+    bool owned_pixels; /* from gfx_pixels_alloc: drawn straight, never overwritten */
+} g_images[GFX_IMAGES];
+
+static int image_slot_for(const uint32_t *px) {
+    for (int i = 0; i < GFX_IMAGES; i++)
+        if (g_images[i].tex && g_images[i].owned_pixels && vita2d_texture_get_datap(g_images[i].tex) == px) return i;
+    return -1;
+}
+
+uint32_t *gfx_pixels_alloc(int w, int h) {
+    for (int i = 0; i < GFX_IMAGES; i++) {
+        if (g_images[i].tex) continue;
+        vita2d_texture *t = vita2d_create_empty_texture((unsigned)w, (unsigned)h);
+        if (!t) return NULL;
+        g_images[i].tex = t;
+        g_images[i].w = w;
+        g_images[i].h = h;
+        g_images[i].owned_pixels = true;
+        return vita2d_texture_get_datap(t);
+    }
+    return NULL;
+}
+
+void gfx_pixels_free(uint32_t *px) {
+    int i = px ? image_slot_for(px) : -1;
+    if (i < 0) return;
+    vita2d_wait_rendering_done(); /* the GPU may still be reading it */
+    vita2d_free_texture(g_images[i].tex);
+    g_images[i].tex = NULL;
+}
+
+void gfx_image(int x, int y, int w, int h, const uint32_t *abgr, int pw, int ph) {
+    if (!abgr || pw <= 0 || ph <= 0) return;
+    int i = image_slot_for(abgr);
+    if (i < 0) { /* copy into a scratch texture of that size */
+        for (int k = 0; k < GFX_IMAGES && i < 0; k++)
+            if (g_images[k].tex && !g_images[k].owned_pixels && g_images[k].w == pw && g_images[k].h == ph) i = k;
+        for (int k = 0; k < GFX_IMAGES && i < 0; k++)
+            if (!g_images[k].tex) {
+                g_images[k].tex = vita2d_create_empty_texture((unsigned)pw, (unsigned)ph);
+                if (!g_images[k].tex) return;
+                g_images[k].w = pw;
+                g_images[k].h = ph;
+                g_images[k].owned_pixels = false;
+                i = k;
+            }
+        if (i < 0) return;
+        /* A scratch texture may be drawn twice in one frame with different
+         * pixels; only the last copy shows. The UI draws one image per size. */
+        uint8_t *dst = vita2d_texture_get_datap(g_images[i].tex);
+        unsigned stride = vita2d_texture_get_stride(g_images[i].tex);
+        for (int row = 0; row < ph; row++) memcpy(dst + row * stride, abgr + row * pw, (size_t)pw * 4);
+    }
+    vita2d_draw_texture_scale(g_images[i].tex, (float)x, (float)y, (float)w / (float)pw, (float)h / (float)ph);
+}

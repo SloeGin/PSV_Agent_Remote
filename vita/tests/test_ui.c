@@ -3,6 +3,7 @@
 #include <vita2d.h>
 
 #include "gfx.h"
+#include "photo.h"
 #include "protocol.h"
 #include "ui.h"
 #include "util.h"
@@ -75,6 +76,12 @@ void gfx_line(float x0, float y0, float x1, float y1, float thick, unsigned c) {
 void gfx_glyph(Glyph g, int x, int y, int size, unsigned bg) {}
 void gfx_scanlines(void) {}
 void gfx_clip(int x0, int y0, int x1, int y1) {}
+typedef struct { int x, y, w, h, pw, ph; const uint32_t *px; } ImageDraw;
+static ImageDraw images[16];
+static int n_images;
+void gfx_image(int x, int y, int w, int h, const uint32_t *px, int pw, int ph) {
+    if (n_images < 16) images[n_images++] = (ImageDraw){x, y, w, h, pw, ph, px};
+}
 void vita2d_set_clear_color(unsigned color) {}
 void vita2d_enable_clipping(void) {}
 void vita2d_disable_clipping(void) {}
@@ -429,8 +436,135 @@ static void t_open_drawer_hints_the_dpad(void) {
     model_free(&m);
 }
 
+
+static Photo *thumb_photo(void) {
+    uint8_t *j = malloc(4);
+    uint32_t *t = calloc(PHOTO_THUMB_W * PHOTO_THUMB_H, 4);
+    return photo_new(j, 4, t);
+}
+
+static void draw_frames(Model *m, UiView *v) { /* draw_drawer, counting images in the last frame */
+    for (int i = 0; i < 30; i++) {
+        n_draws = 0;
+        n_images = 0;
+        ui_draw(m, v, 0);
+    }
+}
+
+static const ImageDraw *image_of(const uint32_t *px) {
+    for (int i = 0; i < n_images; i++)
+        if (images[i].px == px) return &images[i];
+    return NULL;
+}
+
+static void t_draft_box_draws_thumb(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    session(&m, "codex-a", "{\"state\":\"idle\",\"agent\":\"codex\",\"project\":\"notes\","
+            "\"capabilities\":{\"reply\":true,\"stop\":true,\"photo\":true}}");
+    Reply *r = &m.s[0].reply;
+    snprintf(r->draft, sizeof r->draft, "%s", "make it look like this");
+    Photo *p = thumb_photo();
+    reply_photo_attach(r, p, "x", 0);
+    UiView v = {.net=NET_UP, .battery_pct=-1, .voice_ok=true};
+    draw_frames(&m, &v);
+    const ImageDraw *im = image_of(p->thumb);
+    CHECK(im != NULL && im->w == PHOTO_THUMB_W && im->h == PHOTO_THUMB_H);
+    int text_x = -1;
+    for (int i = 0; i < n_draws; i++)
+        if (!strcmp(draws[i].text, "make it look like this")) text_x = draws[i].x;
+    CHECK(im && text_x >= im->x + im->w); /* the text sits right of the thumbnail */
+    CHECK(text_seen("Remove photo") && text_seen("Send"));
+    model_free(&m);
+}
+
+static void t_queued_box_draws_thumb(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    session(&m, "codex-a", "{\"state\":\"running\",\"agent\":\"codex\",\"project\":\"notes\","
+            "\"capabilities\":{\"reply\":true,\"stop\":true,\"photo\":true}}");
+    Reply *r = &m.s[0].reply;
+    snprintf(r->draft, sizeof r->draft, "%s", "later");
+    r->drawer = RD_OPEN;
+    reply_select(r, 3, 0); /* Type, Speak, Photo, then the box: Send */
+    reply_activate(r, false, true, "q1", 0);
+    reply_on_state(r, "q1", "queued", 0);
+    Photo *p = thumb_photo();
+    reply_photo_attach(r, p, "q2", 0);
+    reply_on_state(r, "q2", "queued", 0);
+    r->drawer = RD_OPEN;
+    UiView v = {.net=NET_UP, .battery_pct=-1, .voice_ok=true};
+    draw_frames(&m, &v);
+    CHECK(image_of(p->thumb) != NULL && text_seen("Remove photo"));
+    model_free(&m);
+}
+
+static void t_photo_row_label(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    session(&m, "codex-a", "{\"state\":\"idle\",\"agent\":\"codex\",\"project\":\"notes\","
+            "\"capabilities\":{\"reply\":true,\"stop\":true,\"photo\":true}}");
+    m.s[0].reply.drawer = RD_OPEN;
+    UiView v = {.net=NET_UP, .battery_pct=-1, .voice_ok=true};
+    draw_frames(&m, &v);
+    CHECK(text_seen("Photo") && text_seen("camera"));
+    model_free(&m);
+}
+
+static void t_photo_only_peek(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    session(&m, "codex-a", "{\"state\":\"idle\",\"agent\":\"codex\",\"project\":\"notes\","
+            "\"capabilities\":{\"reply\":true,\"stop\":true,\"photo\":true}}");
+    Reply *r = &m.s[0].reply;
+    reply_photo_attach(r, thumb_photo(), "x", 0);
+    r->drawer = RD_PEEK;
+    UiView v = {.net=NET_UP, .battery_pct=-1, .voice_ok=true};
+    draw_frames(&m, &v);
+    CHECK(text_seen("DRAFT") && text_seen("Photo attached"));
+    model_free(&m);
+}
+
+static void t_camera_screen(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    session(&m, "claude-a", "{\"state\":\"idle\",\"project\":\"notes\"}");
+    static uint32_t live[640 * 480], frozen[640 * 480];
+    UiView v = {.net=NET_UP, .battery_pct=-1, .camera=true, .cam_state=CAM_LIVE, .cam_live=live, .cam_frozen=frozen};
+    draw_frames(&m, &v);
+    const ImageDraw *im = image_of(live);
+    CHECK(im != NULL && im->pw == 640 && im->ph == 480 && im->w == 680 && im->h == 510);
+    CHECK(text_seen("Shoot") && text_seen("Cancel") && text_seen("R"));
+    CHECK(!text_seen("Use photo") && !text_seen("notes")); /* nothing from the session screen */
+    v.cam_state = CAM_FROZEN;
+    draw_frames(&m, &v);
+    CHECK(image_of(frozen) != NULL && image_of(live) == NULL);
+    CHECK(text_seen("Use photo") && text_seen("Retake") && text_seen("Cancel"));
+    v.cam_live = NULL; /* no frame yet */
+    v.cam_state = CAM_LIVE;
+    draw_frames(&m, &v);
+    CHECK(n_images == 0 && text_seen("Starting camera…"));
+    model_free(&m);
+}
+
+static void t_down_hint_band(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    session(&m, "claude-a", "{\"state\":\"idle\",\"project\":\"notes\"}");
+    UiView v = {.net=NET_UP, .battery_pct=-1, .quick={true, false, "", "take a photo", false}};
+    draw_frames(&m, &v);
+    CHECK(text_seen("take a photo"));
+    model_free(&m);
+}
+
 int main(void) {
     RUN(t_quick_hint_band);
+    RUN(t_draft_box_draws_thumb);
+    RUN(t_queued_box_draws_thumb);
+    RUN(t_photo_row_label);
+    RUN(t_photo_only_peek);
+    RUN(t_camera_screen);
+    RUN(t_down_hint_band);
     RUN(t_peek_shows_listening);
     RUN(t_open_drawer_hints_the_dpad);
     RUN(t_draft_box_keep_speaking);

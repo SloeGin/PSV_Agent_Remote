@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 #include <stdbool.h>
 
 /* Drawing helpers on top of vita2d: mixed Latin/CJK text, rounded panels,
@@ -40,3 +42,10 @@ void gfx_scanlines(void);
 /* Set the clip rectangle (clipping must be enabled). Always use this instead of
  * vita2d_set_clip_rectangle: it clamps the rectangle to the screen first. */
 void gfx_clip(int x0, int y0, int x1, int y1);
+
+/* ABGR pixels pw x ph drawn scaled into (x, y, w, h). Pixels from
+ * gfx_pixels_alloc are drawn straight from their texture; others are copied in. */
+void gfx_image(int x, int y, int w, int h, const uint32_t *abgr, int pw, int ph);
+/* A w x h ABGR buffer backed by a GPU texture (for the camera to write into). */
+uint32_t *gfx_pixels_alloc(int w, int h);
+void gfx_pixels_free(uint32_t *px);
