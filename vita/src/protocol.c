@@ -89,7 +89,7 @@ bool protocol_parse_status(const char *json, size_t len, StatusMsg *out) {
     } else if (agent) ok = false;
     const cJSON *caps = cJSON_GetObjectItemCaseSensitive(root, "capabilities");
     out->capabilities_present = caps != NULL;
-    static const char *const keys[CAP_COUNT] = {"approval", "questions", "reply", "stop"};
+    static const char *const keys[CAP_COUNT] = {"approval", "questions", "reply", "stop", "photo"};
     for (int i = 0; i < CAP_COUNT; i++) {
         const cJSON *cap = cJSON_GetObjectItemCaseSensitive(caps, keys[i]);
         out->capabilities[i] = cJSON_IsTrue(cap) ? CAP_SUPPORTED :
@@ -269,12 +269,30 @@ int protocol_build_response(const char *rid, const char *choice, char *out, size
     return protocol_build_approval(rid, choice, NULL, out, cap);
 }
 
-int protocol_build_reply(const char *id, ReplyKind kind, const char *text, char *out, size_t cap) {
+int protocol_build_reply(const char *id, ReplyKind kind, const char *text, const uint8_t *photo, size_t photo_len,
+                         char *out, size_t cap) {
     static const char *const KINDS[] = {"text", "stop", "cancel"};
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "id", id);
     cJSON_AddStringToObject(o, "kind", KINDS[kind]);
     if (kind == RK_TEXT) cJSON_AddStringToObject(o, "text", text ? text : "");
+    if (kind == RK_TEXT && photo) {
+        size_t b64_cap = (photo_len + 2) / 3 * 4 + 1;
+        if (b64_cap >= cap) { /* it could never fit */
+            cJSON_Delete(o);
+            return -1;
+        }
+        char *b64 = malloc(b64_cap);
+        if (!b64) {
+            cJSON_Delete(o);
+            return -1;
+        }
+        util_base64_encode(photo, photo_len, b64, b64_cap);
+        cJSON *ph = cJSON_AddObjectToObject(o, "photo");
+        cJSON_AddStringToObject(ph, "mime", "image/jpeg");
+        cJSON_AddStringToObject(ph, "data", b64);
+        free(b64);
+    }
     return print_json(o, out, cap);
 }
 

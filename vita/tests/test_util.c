@@ -48,6 +48,22 @@ static void t_utf16_limits(void) {
     CHECK_STR(out, "?x");
 }
 
+
+static void t_base64_vectors(void) {
+    char out[16];
+    CHECK(util_base64_encode((const uint8_t *)"", 0, out, sizeof out) == 0);
+    CHECK_STR(out, "");
+    CHECK(util_base64_encode((const uint8_t *)"f", 1, out, sizeof out) == 4);
+    CHECK_STR(out, "Zg==");
+    util_base64_encode((const uint8_t *)"fo", 2, out, sizeof out);
+    CHECK_STR(out, "Zm8=");
+    util_base64_encode((const uint8_t *)"foo", 3, out, sizeof out);
+    CHECK_STR(out, "Zm9v");
+    CHECK(util_base64_encode((const uint8_t *)"foobar", 6, out, sizeof out) == 8);
+    CHECK_STR(out, "Zm9vYmFy");
+    CHECK(util_base64_encode((const uint8_t *)"foobar", 6, out, 8) == 0); /* no room for the NUL */
+}
+
 int main(void) {
     RUN(t_utf16_roundtrip);
     RUN(t_utf16_limits);
@@ -55,5 +71,6 @@ int main(void) {
     RUN(t_copy_replaces_invalid);
     RUN(t_copy_stops_at_src_len);
     RUN(t_valid);
+        RUN(t_base64_vectors);
     return TEST_RESULT();
 }

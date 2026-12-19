@@ -1541,7 +1541,7 @@ static void draw_capabilities(const Model *m, const SessionList *l) {
     g_theme = agent_theme(s);
     g_n_hits = 0;
     gfx_rect(0, TOP_H, SCREEN_W, HINT_Y - TOP_H, C_SCRIM);
-    int w = 760, h = 324, x = (SCREEN_W - w) / 2, y = (HINT_Y - h) / 2;
+    int w = 760, h = 324 + 42, x = (SCREEN_W - w) / 2, y = (HINT_Y - h) / 2;
     gfx_panel(x, y, w, h, 12, C_LINE, C_BAR);
     char title[128];
     snprintf(title, sizeof title, "%s · Capabilities", s ? s->project : "Session ended");
@@ -1549,10 +1549,11 @@ static void draw_capabilities(const Model *m, const SessionList *l) {
     char intro[100];
     snprintf(intro, sizeof intro, "%s · Available controls for this session.", s ? agent_name(s->agent) : "Agent");
     gfx_text(F_SANS, x + 24, y + 55, C_MUTED, 14, intro, -1);
-    static const char *const labels[CAP_COUNT] = {"Approvals", "Questions", "Replies", "Stop"};
+    static const char *const labels[CAP_COUNT] = {"Approvals", "Questions", "Replies", "Stop", "Photos"};
     static const char *const descriptions[CAP_COUNT] = {
         "Approve or deny a tool request.", "Answer a question from the agent.",
-        "Send a message to continue a session.", "Ask the session to stop its current turn."
+        "Send a message to continue a session.", "Ask the session to stop its current turn.",
+        "Attach a photo from the camera to a reply."
     };
     for (int i = 0; i < CAP_COUNT; i++) {
         int ry = y + 96 + i * 42;

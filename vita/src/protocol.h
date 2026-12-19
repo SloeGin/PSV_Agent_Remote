@@ -34,7 +34,9 @@ int protocol_build_mac(const char *rid, char *out, size_t cap);
 int protocol_build_response(const char *rid, const char *choice, char *out, size_t cap);
 
 /* A reply to a session: {"id","kind","text"}; text only for RK_TEXT. */
-int protocol_build_reply(const char *id, ReplyKind kind, const char *text, char *out, size_t cap);
+/* photo: JPEG bytes sent base64 in a "photo" field (RK_TEXT only), or NULL. */
+int protocol_build_reply(const char *id, ReplyKind kind, const char *text, const uint8_t *photo, size_t photo_len,
+                         char *out, size_t cap);
 /* The listener's {"id","state"} on claude/session/<sid>/reply_state. */
 bool protocol_parse_reply_state(const char *json, size_t len, char id[24], char state[16]);
 

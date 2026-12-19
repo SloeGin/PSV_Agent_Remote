@@ -799,6 +799,17 @@ static void t_reconnect_forgets_transcribers(void) {
     CHECK(model_transcribers(&m) == 1);
 }
 
+
+static void t_photo_cap_needs_explicit_true(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    StatusMsg a = st(ST_IDLE, "a"); /* Claude, no capabilities: older hooks */
+    model_on_status(&m, "A", &a, 0);
+    const Session *s = model_current(&m);
+    CHECK(session_capability(s, CAP_REPLY) == CAP_SUPPORTED);
+    CHECK(session_capability(s, CAP_PHOTO) == CAP_UNKNOWN);
+}
+
 int main(void) {
     RUN(t_transcriber_presence_counts);
     RUN(t_reconnect_forgets_transcribers);
@@ -848,5 +859,6 @@ int main(void) {
     RUN(t_stale_request_dropped);
     RUN(t_turn_age_only_freshens);
     RUN(t_eviction_with_backdated_times);
+        RUN(t_photo_cap_needs_explicit_true);
     return TEST_RESULT();
 }

@@ -14,6 +14,10 @@ size_t utf8_copy(char *dst, size_t cap, const char *src, size_t src_len);
 
 bool utf8_valid(const char *s, size_t len);
 
+/* Standard base64 with padding into out[cap], NUL-terminated. Returns the
+ * characters written (without the NUL), or 0 when it doesn't fit. */
+size_t util_base64_encode(const uint8_t *in, size_t len, char *out, size_t cap);
+
 /* UTF-8 -> NUL-terminated UTF-16 (at most cap units incl. NUL); returns units written. */
 size_t utf8_to_utf16(const char *src, uint16_t *dst, size_t cap);
 /* NUL-terminated UTF-16 -> UTF-8 without splitting characters; unpaired

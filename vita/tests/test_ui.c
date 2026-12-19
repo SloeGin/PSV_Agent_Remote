@@ -197,7 +197,7 @@ static void t_app_pages_and_highlighted_agent_popup_are_independent(void) {
             unsigned brand = highlighted ? RGBA8(0xff,0xff,0xff,255) : RGBA8(0xff,0xb3,0x5c,255);
             unsigned panel = highlighted ? RGBA8(0x1e,0x1f,0x21,255) : RGBA8(0x21,0x1a,0x15,255);
             CHECK(text_is("SUPPORTED", brand));
-            CHECK(rect_is(100, 95, 760, 324, panel));
+            CHECK(rect_is(100, 74, 760, 366, panel)); /* five capability rows */
             CHECK(rect_is(0, 514, SCREEN_W, 30, RGBA8(0x11,0x14,0x0c,255)));
             CHECK(m.cur == current && m.mode == MODE_SOFA);
         }

@@ -202,7 +202,7 @@ static void publish_reply(const char *sid, const ReplyAct *a) {
         net_publish(topic, "", 0, 1, 1);
         return;
     }
-    int n = protocol_build_reply(a->id, a->rkind, a->text, buf, sizeof buf);
+    int n = protocol_build_reply(a->id, a->rkind, a->text, NULL, 0, buf, sizeof buf);
     if (n > 0) net_publish(topic, buf, (size_t)n, 1, 1);
 }
 

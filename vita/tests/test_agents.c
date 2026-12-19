@@ -16,7 +16,8 @@ static void t_legacy_and_codex_capabilities(void) {
     model_init(&m, MODE_SOFA);
     status(&m, "claude", "{\"state\":\"idle\"}");
     CHECK(m.s[0].agent == AGENT_CLAUDE && model_reply_idle(&m.s[0]));
-    for (int i = 0; i < CAP_COUNT; i++) CHECK(session_capability(&m.s[0], i) == CAP_SUPPORTED);
+    for (int i = 0; i < CAP_COUNT; i++)  /* photo needs an explicit true: older hooks would drop it */
+        CHECK(session_capability(&m.s[0], i) == (i == CAP_PHOTO ? CAP_UNKNOWN : CAP_SUPPORTED));
     status(&m, "codex", "{\"state\":\"running\",\"agent\":\"codex\","
            "\"capabilities\":{\"approval\":true,\"questions\":null,\"reply\":false,\"stop\":true}}");
     Session *s = &m.s[1];

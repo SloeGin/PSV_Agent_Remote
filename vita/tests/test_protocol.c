@@ -229,7 +229,7 @@ static void t_reply_topics(void) {
 
 static void t_build_reply(void) {
     char buf[256];
-    int n = protocol_build_reply("id1", RK_TEXT, "say \"hi\" 待った!", buf, sizeof buf);
+    int n = protocol_build_reply("id1", RK_TEXT, "say \"hi\" 待った!", NULL, 0, buf, sizeof buf);
     CHECK(n > 0);
     cJSON *o = cJSON_ParseWithLength(buf, (size_t)n);
     CHECK(o != NULL);
@@ -237,17 +237,17 @@ static void t_build_reply(void) {
     CHECK_STR(cJSON_GetObjectItem(o, "kind")->valuestring, "text");
     CHECK_STR(cJSON_GetObjectItem(o, "text")->valuestring, "say \"hi\" 待った!");
     cJSON_Delete(o);
-    n = protocol_build_reply("id2", RK_STOP, NULL, buf, sizeof buf);
+    n = protocol_build_reply("id2", RK_STOP, NULL, NULL, 0, buf, sizeof buf);
     o = cJSON_ParseWithLength(buf, (size_t)n);
     CHECK_STR(cJSON_GetObjectItem(o, "kind")->valuestring, "stop");
     CHECK(cJSON_GetObjectItem(o, "text") == NULL);
     cJSON_Delete(o);
-    n = protocol_build_reply("id3", RK_CANCEL, "ignored", buf, sizeof buf);
+    n = protocol_build_reply("id3", RK_CANCEL, "ignored", NULL, 0, buf, sizeof buf);
     o = cJSON_ParseWithLength(buf, (size_t)n);
     CHECK_STR(cJSON_GetObjectItem(o, "kind")->valuestring, "cancel");
     CHECK(cJSON_GetObjectItem(o, "text") == NULL);
     cJSON_Delete(o);
-    CHECK(protocol_build_reply("id1", RK_TEXT, "a long enough text", buf, 10) == -1);
+    CHECK(protocol_build_reply("id1", RK_TEXT, "a long enough text", NULL, 0, buf, 10) == -1);
 }
 
 static void t_parse_reply_state(void) {
@@ -306,7 +306,50 @@ static void t_transcriber_topic(void) {
 static void t_build_reply_max(void) {
     static char text[REPLY_BYTES], buf[8192];
     memset(text, '"', sizeof text - 1); /* worst case: every byte escaped */
-    CHECK(protocol_build_reply("0123456789abcdef", RK_TEXT, text, buf, sizeof buf) > 0);
+    CHECK(protocol_build_reply("0123456789abcdef", RK_TEXT, text, NULL, 0, buf, sizeof buf) > 0);
+}
+
+
+static void t_reply_with_photo(void) {
+    static const uint8_t jpg[] = {0xFF, 0xD8, 0xFF, 0x00};
+    char buf[256];
+    int n = protocol_build_reply("id1", RK_TEXT, "", jpg, sizeof jpg, buf, sizeof buf);
+    CHECK(n > 0);
+    cJSON *o = cJSON_ParseWithLength(buf, (size_t)n);
+    CHECK(o != NULL);
+    CHECK_STR(cJSON_GetObjectItem(o, "kind")->valuestring, "text");
+    CHECK_STR(cJSON_GetObjectItem(o, "text")->valuestring, "");
+    cJSON *ph = cJSON_GetObjectItem(o, "photo");
+    CHECK(ph != NULL);
+    CHECK_STR(cJSON_GetObjectItem(ph, "mime")->valuestring, "image/jpeg");
+    CHECK_STR(cJSON_GetObjectItem(ph, "data")->valuestring, "/9j/AA==");
+    cJSON_Delete(o);
+}
+
+static void t_reply_without_photo_has_no_field(void) {
+    char buf[256];
+    int n = protocol_build_reply("id1", RK_TEXT, "hi", NULL, 0, buf, sizeof buf);
+    cJSON *o = cJSON_ParseWithLength(buf, (size_t)n);
+    CHECK(o && cJSON_GetObjectItem(o, "photo") == NULL);
+    cJSON_Delete(o);
+}
+
+static void t_reply_too_big(void) {
+    uint8_t *jpg = calloc(92160, 1);
+    char *text = malloc(2048), *buf = malloc(131072);
+    memset(text, 'a', 2047);
+    text[2047] = 0;
+    CHECK(protocol_build_reply("0123456789abcdef", RK_TEXT, text, jpg, 92160, buf, 131072) > 0);
+    CHECK(protocol_build_reply("0123456789abcdef", RK_TEXT, text, jpg, 92160, buf, 100000) <= 0);
+    free(jpg); free(text); free(buf);
+}
+
+static void t_status_parses_photo_cap(void) {
+    StatusMsg m;
+    const char *j = "{\"state\":\"idle\",\"project\":\"p\",\"agent\":\"codex\","
+                    "\"capabilities\":{\"reply\":true,\"photo\":true}}";
+    CHECK(protocol_parse_status(j, strlen(j), &m));
+    CHECK(m.capabilities[CAP_PHOTO] == CAP_SUPPORTED);
 }
 
 int main(void) {
@@ -334,5 +377,9 @@ int main(void) {
     RUN(t_rejects_oversize);
     RUN(t_body_with_nul_len);
     RUN(t_response);
+        RUN(t_reply_with_photo);
+    RUN(t_reply_without_photo_has_no_field);
+    RUN(t_reply_too_big);
+    RUN(t_status_parses_photo_cap);
     return TEST_RESULT();
 }
