@@ -32,6 +32,9 @@ Claude. See [Codex support and limitations](docs/codex-integration.md) and
 - **Voice replies.** Hold ↑ then ✕ (or ✕ on **Speak**) and talk; a computer running the VS Code
   extension transcribes it with whisper.cpp, and the text arrives as a draft you
   check before sending. See [voice replies](vscode-extension/README.md#voice-replies).
+- **Photo replies.** Hold ↓ then ✕ (or ✕ on **Photo**), take a picture of a
+  sketch with the back camera, and send it with your typed or spoken words.
+  Claude, Codex and Kiro (when `kiro-cli` accepts images) receive the image.
 - **Readable conversations.** View your prompt and the agent's latest answer with
   Markdown, scrolling, and horizontal panning for wide tables and code blocks.
 - **Multiple sessions.** Switch between sessions, hear a chime when one needs
@@ -122,6 +125,10 @@ backs up and updates `~/.claude/settings.json` for both Claude CLI and its VS Co
 extension. Restart existing Claude sessions once after installation. After that,
 Claude starts the hooks and reply listener automatically, including after a
 computer restart; there is no separate Claude bridge service to launch manually.
+
+The installer also allows Claude to read `~/.cache/psv-agent-remote/photos/`,
+where photos sent from the Vita are saved, so it can open them without a
+permission prompt. Rerun it after updating to get this rule.
 
 Keep the checkout in place: installed hooks reference its Python and scripts.
 Rerun the installer if you move the checkout or update hook definitions. Remove
@@ -218,6 +225,7 @@ holding it:
 | ↑ | Hold ✕ to speak (or keep speaking into the draft) | Same |
 | ← | Reply "Continue." | 待った! (stop) |
 | → | Reply "Verify your work further before you finish." | — |
+| ↓ | Open the camera | Same |
 
 Only that order fires: pressing ✕ first, together with the direction, or before
 the hint appears does nothing until ✕ is released and pressed again. A greyed
@@ -237,6 +245,19 @@ in the reply drawer and hold ✕), up to 30 seconds, and release. The transcript
 sent until you select **Send**. Hold ✕ on **Keep speaking** in the draft to add
 more. Speak is dimmed when no computer on the broker can transcribe, and the
 Vita's microphone is unmuted only while you hold ✕.
+
+To send a photo, hold ↓ and press ✕ (or highlight **Photo** in the reply drawer
+and press ✕). On the camera screen, R takes the picture; then ✕ uses it, R
+takes another, and ○ cancels. The photo joins the draft with a thumbnail, and
+you can add words with **Type…** or **Speak** before **Send**, or send the
+photo alone. If a typed reply is already waiting for the agent's turn to end,
+the photo joins that reply. **Remove photo** drops it and keeps the words. The
+**Photo** row appears only for sessions that can take images.
+
+Photos travel over MQTT like replies: they are encrypted only when the broker
+uses [TLS-PSK](#encrypted-broker-tls-psk). The computer saves each photo it
+delivers in `~/.cache/psv-agent-remote/photos/` and deletes saved photos after
+24 hours. Claude receives the file's path and opens it with its Read tool.
 
 Front touch can be disabled in Settings, where you also set how long the app
 waits before dimming.
