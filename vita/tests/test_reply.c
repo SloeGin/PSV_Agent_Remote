@@ -752,6 +752,19 @@ static void t_attach_without_cap_drops(void) {
     CHECK(r.photo == NULL);
 }
 
+
+static void t_queued_photo_only_has_no_remove_photo(void) {
+    /* Removing the photo would leave an empty reply, which the computer drops: Discard covers it. */
+    Reply r = with_photo_cap();
+    reply_photo_attach(&r, ph(), "x", 0);
+    pick(&r, WORKING, RR_SEND);
+    reply_activate(&r, WORKING, "q1", 0);
+    reply_on_state(&r, "q1", "queued", 0);
+    ReplyLayout l = reply_layout(&r, WORKING);
+    CHECK(l.box == RB_QUEUED && !in_box(&l, RR_REMOVE_PHOTO) && in_box(&l, RR_DISCARD));
+    reply_free(&r);
+}
+
 int main(void) {
     RUN(t_sync_ends_recording_for_a_decision);
     RUN(t_quick_presets_when_idle);
@@ -803,5 +816,6 @@ int main(void) {
     RUN(t_discard_frees_photo);
     RUN(t_build_failed);
     RUN(t_attach_without_cap_drops);
+    RUN(t_queued_photo_only_has_no_remove_photo);
     return TEST_RESULT();
 }

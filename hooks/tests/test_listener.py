@@ -346,3 +346,11 @@ def test_queued_photo_reply_delivers_on_idle(bus, lis, tmp_path):
     text = lis.on_status(st("idle"))
     [path] = saved(tmp_path)
     assert text.endswith(photos.claude_line(path))
+
+
+def test_reply_text_shows_photo_marker_not_path(tmp_path):
+    from psv_remote.listener import psv_reply_text
+    line = photos.claude_line(tmp_path / "s1-p1.jpg")
+    assert psv_reply_text(FRAME + "look\n\n" + line) == "look [photo]"
+    assert psv_reply_text(FRAME + line) == "[photo]"
+    assert psv_reply_text(FRAME + "plain words") == "plain words"

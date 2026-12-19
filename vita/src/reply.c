@@ -51,7 +51,8 @@ ReplyLayout reply_layout(const Reply *r, bool idle, bool working) {
     } else if (r->allow_text && reply_in_flight(r) && r->sent_typed) {
         l.box = RB_QUEUED;
         l.box_items[l.n_box++] = RR_EDIT;
-        if (r->sent_photo) l.box_items[l.n_box++] = RR_REMOVE_PHOTO;
+        /* Without words, removing the photo would send an empty reply: Discard covers it. */
+        if (r->sent_photo && r->sent[0]) l.box_items[l.n_box++] = RR_REMOVE_PHOTO;
         l.box_items[l.n_box++] = RR_DISCARD;
     }
     if (r->allow_text && l.box == RB_NONE) {

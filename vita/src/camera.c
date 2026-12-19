@@ -1,6 +1,7 @@
 #include "camera.h"
 
 #include <psp2/camera.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,15 +75,30 @@ void camera_stop(void) {
     g_live = g_frozen = NULL;
 }
 
+/* libjpeg's default error handler exits the app; out of memory must only fail the encode. */
+typedef struct {
+    struct jpeg_error_mgr pub;
+    jmp_buf jump;
+} JpegErr;
+
+static void jpeg_fail(j_common_ptr c) { longjmp(((JpegErr *)c->err)->jump, 1); }
+
 int camera_jpeg(void *ctx, const uint32_t *abgr, int w, int h, int quality, uint8_t **out, size_t *len) {
     (void)ctx;
     struct jpeg_compress_struct c;
-    struct jpeg_error_mgr err;
-    c.err = jpeg_std_error(&err); /* errors exit: libjpeg can only fail here on bad arguments */
-    jpeg_create_compress(&c);
-    unsigned char *buf = NULL;
+    JpegErr err;
+    unsigned char *volatile buf = NULL;
     unsigned long n = 0;
-    jpeg_mem_dest(&c, &buf, &n);
+    *out = NULL;
+    c.err = jpeg_std_error(&err.pub);
+    err.pub.error_exit = jpeg_fail;
+    if (setjmp(err.jump)) {
+        jpeg_destroy_compress(&c);
+        free(buf);
+        return -1;
+    }
+    jpeg_create_compress(&c);
+    jpeg_mem_dest(&c, (unsigned char **)&buf, &n);
     c.image_width = (JDIMENSION)w;
     c.image_height = (JDIMENSION)h;
     c.input_components = 4;
@@ -96,8 +112,7 @@ int camera_jpeg(void *ctx, const uint32_t *abgr, int w, int h, int quality, uint
     }
     jpeg_finish_compress(&c);
     jpeg_destroy_compress(&c);
-    /* libjpeg allocated buf with malloc; the caller frees it */
-    *out = buf;
+    *out = buf; /* malloc'd by libjpeg; the caller frees it */
     *len = n;
     return buf ? 0 : -1;
 }

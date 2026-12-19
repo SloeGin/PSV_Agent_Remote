@@ -5,6 +5,7 @@ delivered, and files older than a day are removed whenever a new one is saved.
 """
 
 import os
+import re
 import time
 from pathlib import Path
 
@@ -38,3 +39,12 @@ def claude_line(path: Path) -> str:
 def turn_text(text: str) -> str:
     """The user's words as the conversation shows them, marked as carrying a photo."""
     return f"{text} [photo]" if text else "[photo]"
+
+
+_LINE = re.compile(r"\s*\[Photo from the PS Vita camera: .*? — view it with the Read tool\]\s*$")
+
+
+def strip_claude_line(text: str) -> str:
+    """The user's words with the photo line swapped for the turn marker."""
+    stripped = _LINE.sub("", text)
+    return turn_text(stripped.strip()) if stripped != text else text

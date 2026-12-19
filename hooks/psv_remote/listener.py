@@ -33,7 +33,7 @@ def psv_reply_text(text: str) -> str | None:
     end = body.find("</system-reminder>")
     if end >= 0:
         body = body[:end]
-    return body.strip() or None
+    return photos.strip_claude_line(body.strip()) or None
 
 
 def stop_flag(state_dir: Path, sid: str) -> Path:
