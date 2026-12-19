@@ -36,6 +36,7 @@ add_executable(${PROJECT_NAME}
   src/settings.c
   src/sessionlist.c
   src/reply.c
+  src/photo.c
   src/view.c
   src/outbox.c
   src/reconnect.c

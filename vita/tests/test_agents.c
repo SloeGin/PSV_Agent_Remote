@@ -176,6 +176,21 @@ static void t_capability_tooltip_ignores_rear_panel(void) {
     model_free(&m);
 }
 
+
+static void t_photo_row_follows_capability(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    status(&m, "codex", "{\"state\":\"idle\",\"agent\":\"codex\","
+           "\"capabilities\":{\"reply\":true,\"stop\":true,\"photo\":true}}");
+    status(&m, "kiro", "{\"state\":\"idle\",\"agent\":\"kiro\","
+           "\"capabilities\":{\"reply\":true,\"stop\":true,\"photo\":false}}");
+    ReplyLayout l = reply_layout(&m.s[0].reply, true, false);
+    CHECK(m.s[0].reply.allow_photo && l.n_rows == 3 && l.rows[2] == RR_PHOTO);
+    l = reply_layout(&m.s[1].reply, true, false);
+    CHECK(!m.s[1].reply.allow_photo && l.n_rows == 2);
+    model_free(&m);
+}
+
 int main(void) {
     RUN(t_capability_tooltip_ignores_rear_panel);
     RUN(t_legacy_and_codex_capabilities);
@@ -184,5 +199,6 @@ int main(void) {
     RUN(t_question_without_other);
     RUN(t_failed_reply_preserves_draft);
     RUN(t_capability_tooltip_consumes_press_and_release);
+    RUN(t_photo_row_follows_capability);
     return TEST_RESULT();
 }

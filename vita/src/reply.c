@@ -12,6 +12,15 @@ void reply_init(Reply *r) {
     r->line = -1;
 }
 
+void reply_free(Reply *r) {
+    photo_free(r->photo);
+    photo_free(r->sent_photo);
+    r->photo = r->sent_photo = NULL;
+}
+
+/* A draft is text, a photo, or both. */
+static bool has_draft(const Reply *r) { return r->draft[0] || r->photo; }
+
 bool reply_in_flight(const Reply *r) {
     return r->kind == RK_TEXT && (r->status == RS_SENDING || r->status == RS_QUEUED);
 }
@@ -22,7 +31,7 @@ static bool final_state(ReplyStatus s) {
 
 bool reply_has_peek(const Reply *r, uint64_t now) {
     if (r->voice != VS_NONE) return true; /* listening or transcribing */
-    if (r->draft[0] || r->status == RS_SENDING || r->status == RS_QUEUED || r->status == RS_STOPPING ||
+    if (has_draft(r) || r->status == RS_SENDING || r->status == RS_QUEUED || r->status == RS_STOPPING ||
         r->status == RS_FAILED)
         return true;
     return final_state(r->status) && now - r->status_ms < REPLY_FADE_MS;
@@ -32,20 +41,23 @@ ReplyLayout reply_layout(const Reply *r, bool idle, bool working) {
     ReplyLayout l;
     memset(&l, 0, sizeof l);
     if (!idle && !working) return l;
-    if (r->allow_text && r->draft[0]) {
+    if (r->allow_text && has_draft(r)) {
         l.box = RB_DRAFT;
         l.box_items[l.n_box++] = RR_SEND;
         l.box_items[l.n_box++] = RR_SPEAK; /* "Keep speaking": more voice, appended */
         l.box_items[l.n_box++] = RR_EDIT;
+        if (r->photo) l.box_items[l.n_box++] = RR_REMOVE_PHOTO;
         l.box_items[l.n_box++] = RR_DISCARD;
     } else if (r->allow_text && reply_in_flight(r) && r->sent_typed) {
         l.box = RB_QUEUED;
         l.box_items[l.n_box++] = RR_EDIT;
+        if (r->sent_photo) l.box_items[l.n_box++] = RR_REMOVE_PHOTO;
         l.box_items[l.n_box++] = RR_DISCARD;
     }
     if (r->allow_text && l.box == RB_NONE) {
         l.rows[l.n_rows++] = RR_TYPE;
         l.rows[l.n_rows++] = RR_SPEAK;
+        if (r->allow_photo) l.rows[l.n_rows++] = RR_PHOTO;
     }
     return l;
 }
@@ -83,7 +95,7 @@ void reply_select(Reply *r, int line, int col) {
 
 /* Close the drawer, leaving a peek while a draft or a typed reply is pending. */
 static void fold(Reply *r) {
-    r->drawer = r->draft[0] || (reply_in_flight(r) && r->sent_typed) ? RD_PEEK : RD_HIDDEN;
+    r->drawer = has_draft(r) || (reply_in_flight(r) && r->sent_typed) ? RD_PEEK : RD_HIDDEN;
 }
 
 bool reply_square(Reply *r, bool idle, bool working, uint64_t now) {
@@ -111,9 +123,14 @@ static void set_status(Reply *r, ReplyStatus s, uint64_t now) {
     r->status_ms = now;
 }
 
-/* Start tracking a new reply; it replaces whatever was in flight. */
-static ReplyAct send(Reply *r, ReplyKind kind, const char *text, bool typed, const char *new_id, uint64_t now) {
-    ReplyAct a = {RA_PUBLISH, kind, "", NULL};
+/* Start tracking a new reply; it replaces whatever was in flight. photo (owned
+ * from now on) goes with it; the previous reply's photo is freed unless it is the same. */
+static ReplyAct send(Reply *r, ReplyKind kind, const char *text, bool typed, const char *new_id, uint64_t now,
+                     Photo *photo) {
+    ReplyAct a = {RA_PUBLISH, kind, "", NULL, NULL};
+    if (r->sent_photo != photo) photo_free(r->sent_photo);
+    r->sent_photo = photo;
+    a.photo = photo;
     snprintf(r->id, sizeof r->id, "%s", new_id);
     r->kind = kind;
     if (text != r->sent) snprintf(r->sent, sizeof r->sent, "%s", text ? text : "");
@@ -133,8 +150,20 @@ static int chars(const char *s) {
     return n;
 }
 
+/* A typed reply that didn't get through comes back to the draft, unless the user
+ * has started a new one; its photo comes back with it or is dropped. */
+static void restore_sent(Reply *r) {
+    if (r->sent_typed && !has_draft(r)) {
+        snprintf(r->draft, sizeof r->draft, "%s", r->sent);
+        r->photo = r->sent_photo;
+    } else {
+        photo_free(r->sent_photo);
+    }
+    r->sent_photo = NULL;
+}
+
 static ReplyAct start_voice(Reply *r, const char *new_id, uint64_t now) {
-    ReplyAct a = {RA_NONE, RK_TEXT, "", NULL};
+    ReplyAct a = {RA_NONE, RK_TEXT, "", NULL, NULL};
     if (r->voice != VS_NONE) return a;
     r->voice = VS_RECORDING;
     r->voice_ms = now;
@@ -145,7 +174,7 @@ static ReplyAct start_voice(Reply *r, const char *new_id, uint64_t now) {
 }
 
 ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, uint64_t now) {
-    ReplyAct none = {RA_NONE, RK_TEXT, "", NULL};
+    ReplyAct none = {RA_NONE, RK_TEXT, "", NULL, NULL};
     ReplyLayout l = reply_layout(r, idle, working);
     ReplyItem it;
     if (!reply_selected(r, &l, &it)) return none;
@@ -158,6 +187,19 @@ ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, u
         break;
     case RR_SPEAK:
         a = start_voice(r, new_id, now);
+        break;
+    case RR_PHOTO:
+        a.kind = RA_OPEN_CAMERA;
+        break;
+    case RR_REMOVE_PHOTO:
+        if (l.box == RB_QUEUED) {
+            a = send(r, RK_TEXT, r->sent, true, new_id, now, NULL);
+        } else {
+            photo_free(r->photo);
+            r->photo = NULL;
+            if (!has_draft(r)) r->line = -1;
+            else r->col = 0;
+        }
         break;
     case RR_EDIT: {
         const char *text = l.box == RB_QUEUED ? r->sent : r->draft;
@@ -175,7 +217,9 @@ ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, u
         char text[REPLY_BYTES];
         snprintf(text, sizeof text, "%s", r->draft);
         r->draft[0] = 0;
-        a = send(r, RK_TEXT, text, true, new_id, now);
+        Photo *p = r->photo;
+        r->photo = NULL;
+        a = send(r, RK_TEXT, text, true, new_id, now, p);
         fold(r);
         break;
     }
@@ -185,9 +229,13 @@ ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, u
             a.rkind = RK_CANCEL;
             snprintf(a.id, sizeof a.id, "%s", r->id);
             r->sent_typed = false;
+            photo_free(r->sent_photo);
+            r->sent_photo = NULL;
             set_status(r, RS_CANCELLED, now);
         } else {
             r->draft[0] = 0;
+            photo_free(r->photo);
+            r->photo = NULL;
         }
         fold(r);
         break;
@@ -196,13 +244,16 @@ ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, u
 }
 
 /* ↑ is offered when Speak would be: text allowed and no typed reply waiting. */
-static bool can_speak(const Reply *r) { return r->allow_text && !(reply_in_flight(r) && r->sent_typed && !r->draft[0]); }
+static bool can_speak(const Reply *r) { return r->allow_text && !(reply_in_flight(r) && r->sent_typed && !has_draft(r)); }
 
 ReplyHint reply_quick_hint(const Reply *r, ReplyQuick q, bool idle, bool working) {
     ReplyHint h = {false, false, "", "", false};
     if (!idle && !working) return h;
     h.show = true;
-    if (q == RQ_SPEAK) {
+    if (q == RQ_PHOTO) { /* also while a typed reply waits: the photo joins it */
+        h.greyed = !r->allow_text || !r->allow_photo;
+        h.after = h.greyed ? "photo — not supported" : "take a photo";
+    } else if (q == RQ_SPEAK) {
         h.before = "hold";
         h.after = r->draft[0] ? "to keep speaking" : "to speak";
         h.greyed = !can_speak(r);
@@ -222,27 +273,31 @@ ReplyHint reply_quick_hint(const Reply *r, ReplyQuick q, bool idle, bool working
 }
 
 ReplyAct reply_quick(Reply *r, ReplyQuick q, bool idle, bool working, const char *new_id, uint64_t now) {
-    ReplyAct a = {RA_NONE, RK_TEXT, "", NULL};
+    ReplyAct a = {RA_NONE, RK_TEXT, "", NULL, NULL};
     ReplyHint h = reply_quick_hint(r, q, idle, working);
     if (!h.show || h.greyed) return a;
+    if (q == RQ_PHOTO) {
+        a.kind = RA_OPEN_CAMERA;
+        return a;
+    }
     if (q == RQ_SPEAK) {
         a = start_voice(r, new_id, now);
         if (a.kind == RA_START_VOICE && r->drawer == RD_OPEN) r->drawer = RD_PEEK;
         return a;
     }
     if (idle) {
-        a = send(r, RK_TEXT, q == RQ_LEFT ? REPLY_PRESET_CONTINUE : REPLY_PRESET_VERIFY, false, new_id, now);
+        a = send(r, RK_TEXT, q == RQ_LEFT ? REPLY_PRESET_CONTINUE : REPLY_PRESET_VERIFY, false, new_id, now, NULL);
     } else {
-        /* The listener drops a queued reply when it stops the agent; keep the words. */
-        if (reply_in_flight(r) && r->sent_typed && !r->draft[0]) snprintf(r->draft, sizeof r->draft, "%s", r->sent);
-        a = send(r, RK_STOP, "", false, new_id, now);
+        /* The listener drops a queued reply when it stops the agent; keep the words and photo. */
+        if (reply_in_flight(r)) restore_sent(r);
+        a = send(r, RK_STOP, "", false, new_id, now, NULL);
     }
     fold(r);
     return a;
 }
 
 ReplyAct reply_ime_done(Reply *r, const char *text, bool entered, const char *new_id, uint64_t now) {
-    ReplyAct none = {RA_NONE, RK_TEXT, "", NULL};
+    ReplyAct none = {RA_NONE, RK_TEXT, "", NULL, NULL};
     bool editing_sent = r->editing_sent;
     r->editing_sent = false;
     if (!entered) return none;
@@ -252,10 +307,31 @@ ReplyAct reply_ime_done(Reply *r, const char *text, bool entered, const char *ne
     }
     if (editing_sent) {
         if (!text[0] || !reply_in_flight(r)) return none;
-        return send(r, RK_TEXT, text, true, new_id, now); /* the listener keeps only the newest */
+        return send(r, RK_TEXT, text, true, new_id, now, r->sent_photo); /* the listener keeps only the newest */
     }
     snprintf(r->draft, sizeof r->draft, "%s", text);
     return none;
+}
+
+ReplyAct reply_photo_attach(Reply *r, Photo *p, const char *new_id, uint64_t now) {
+    ReplyAct none = {RA_NONE, RK_TEXT, "", NULL, NULL};
+    if (!r->allow_text || !r->allow_photo) {
+        photo_free(p);
+        return none;
+    }
+    if (!has_draft(r) && reply_in_flight(r) && r->sent_typed)
+        return send(r, RK_TEXT, r->sent, true, new_id, now, p); /* the queued reply takes it */
+    photo_free(r->photo);
+    r->photo = p;
+    r->drawer = RD_OPEN;
+    ReplyLayout l = reply_layout(r, true, false);
+    reply_select(r, l.n_rows, 0); /* on Send */
+    return none;
+}
+
+void reply_build_failed(Reply *r, uint64_t now) {
+    set_status(r, RS_FAILED, now);
+    restore_sent(r);
 }
 
 void reply_on_state(Reply *r, const char *id, const char *state, uint64_t now) {
@@ -272,15 +348,19 @@ void reply_on_state(Reply *r, const char *id, const char *state, uint64_t now) {
     else if (!strcmp(state, "cancelled")) set_status(r, RS_CANCELLED, now);
     else if (!strcmp(state, "failed")) {
         set_status(r, RS_FAILED, now);
-        if (r->sent_typed && !r->draft[0]) snprintf(r->draft, sizeof r->draft, "%s", r->sent);
+        restore_sent(r);
+    }
+    if (final_state(r->status)) { /* delivered, or gone for good */
+        photo_free(r->sent_photo);
+        r->sent_photo = NULL;
     }
 }
 
 ReplyAct reply_tick(Reply *r, uint64_t now) {
-    ReplyAct a = {RA_NONE, RK_TEXT, "", NULL};
+    ReplyAct a = {RA_NONE, RK_TEXT, "", NULL, NULL};
     if (r->status == RS_SENDING && !r->acked && now - r->status_ms > REPLY_ACK_MS) {
         set_status(r, RS_FAILED, now);
-        if (r->sent_typed && !r->draft[0]) snprintf(r->draft, sizeof r->draft, "%s", r->sent);
+        restore_sent(r);
         a.kind = RA_WITHDRAW;
     } else if (final_state(r->status) && now - r->status_ms >= REPLY_FADE_MS) {
         set_status(r, RS_NONE, now);

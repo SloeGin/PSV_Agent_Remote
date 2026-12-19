@@ -1229,6 +1229,8 @@ static const char *reply_item_label(ReplyItem it) {
     switch (it) {
     case RR_TYPE: return "Type…";
     case RR_SPEAK: return "Speak";
+    case RR_PHOTO: return "Photo";
+    case RR_REMOVE_PHOTO: return "Remove photo";
     case RR_SEND: return "Send";
     case RR_EDIT: return "Edit";
     default: return "Discard";

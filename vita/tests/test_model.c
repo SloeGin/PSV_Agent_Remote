@@ -2,6 +2,7 @@
 
 #include "model.h"
 #include "util.h"
+#include "photo.h"
 #include "test.h"
 
 static Request mkreq(const char *rid) {
@@ -810,6 +811,30 @@ static void t_photo_cap_needs_explicit_true(void) {
     CHECK(session_capability(s, CAP_PHOTO) == CAP_UNKNOWN);
 }
 
+
+static Photo *mk_photo(void) {
+    uint8_t *b = malloc(4);
+    memcpy(b, "\xFF\xD8\xFF", 4);
+    return photo_new(b, 4, NULL);
+}
+
+static void t_remove_session_frees_photo(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    StatusMsg a = st(ST_IDLE, "a"), b = st(ST_IDLE, "b"), c = st(ST_IDLE, "c");
+    model_on_status(&m, "A", &a, 0);
+    model_on_status(&m, "B", &b, 0);
+    model_on_status(&m, "C", &c, 0);
+    for (int i = 0; i < 3; i++) {
+        m.s[i].reply.allow_photo = true;
+        reply_photo_attach(&m.s[i].reply, mk_photo(), "x", 0);
+    }
+    model_remove_at(&m, 0);           /* B and C move down; each photo still has one owner */
+    CHECK(m.n == 2 && m.s[0].reply.photo != NULL && m.s[1].reply.photo != NULL);
+    model_free(&m);                   /* ASan: no double free */
+    CHECK(m.n == 0);
+}
+
 int main(void) {
     RUN(t_transcriber_presence_counts);
     RUN(t_reconnect_forgets_transcribers);
@@ -860,5 +885,6 @@ int main(void) {
     RUN(t_turn_age_only_freshens);
     RUN(t_eviction_with_backdated_times);
         RUN(t_photo_cap_needs_explicit_true);
+    RUN(t_remove_session_frees_photo);
     return TEST_RESULT();
 }

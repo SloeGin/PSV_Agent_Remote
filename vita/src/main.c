@@ -194,16 +194,20 @@ static void new_reply_id(char out[24]) {
 
 /* Replies are retained so a listener starting a moment later still finds them;
  * RA_WITHDRAW clears the retained one (and, via the outbox, any unsent copy). */
-static void publish_reply(const char *sid, const ReplyAct *a) {
-    static char buf[RESPONSE_BYTES];
+static bool publish_reply(const char *sid, const ReplyAct *a) {
+    static char *buf; /* a photo makes a reply up to PROTOCOL_MAX_PAYLOAD */
     char topic[160];
     snprintf(topic, sizeof topic, "claude/session/%s/reply", sid);
     if (a->kind == RA_WITHDRAW) {
         net_publish(topic, "", 0, 1, 1);
-        return;
+        return true;
     }
-    int n = protocol_build_reply(a->id, a->rkind, a->text, NULL, 0, buf, sizeof buf);
-    if (n > 0) net_publish(topic, buf, (size_t)n, 1, 1);
+    if (!buf && !(buf = malloc(PROTOCOL_MAX_PAYLOAD))) return false;
+    int n = protocol_build_reply(a->id, a->rkind, a->text, a->photo ? a->photo->jpeg : NULL,
+                                 a->photo ? a->photo->len : 0, buf, PROTOCOL_MAX_PAYLOAD);
+    if (n <= 0) return false;
+    net_publish(topic, buf, (size_t)n, 1, 1);
+    return true;
 }
 
 /* ---------- voice replies ---------- */
@@ -291,7 +295,10 @@ static void show_voice_outcome(App *app, VoiceOutcome o, const char *error, uint
 
 static void run_reply_act(App *app, Session *s, const ReplyAct *a, uint64_t now) {
     if (a->kind == RA_PUBLISH || a->kind == RA_WITHDRAW) {
-        publish_reply(s->sid, a);
+        if (!publish_reply(s->sid, a) && a->kind == RA_PUBLISH) {
+            reply_build_failed(&s->reply, now);
+            show_toast(app, "Reply too large to send", now);
+        }
     } else if (a->kind == RA_OPEN_IME) {
         snprintf(app->ime_sid, sizeof app->ime_sid, "%s", s->sid);
         app->ime = start_ime(IME_REPLY, "Reply to agent", a->text) ? IME_REPLY : IME_NONE;

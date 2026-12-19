@@ -20,6 +20,7 @@ void turn_free(TurnItem *items, int n) {
 }
 
 static void free_session(Session *s) {
+    reply_free(&s->reply);
     for (int i = 0; i < s->n_reqs; i++) request_free(&s->reqs[i]);
     s->n_reqs = 0;
     turn_free(s->turn, s->n_turn);
@@ -166,6 +167,7 @@ unsigned model_on_status(Model *m, const char *sid, const StatusMsg *st, uint64_
     memcpy(s->capabilities, st->capabilities, sizeof s->capabilities);
     s->reply.allow_text = session_capability(s, CAP_REPLY) == CAP_SUPPORTED;
     s->reply.allow_stop = session_capability(s, CAP_STOP) == CAP_SUPPORTED;
+    s->reply.allow_photo = session_capability(s, CAP_PHOTO) == CAP_SUPPORTED;
     if (st->project[0]) snprintf(s->project, sizeof s->project, "%s", st->project);
     if (st->cwd[0]) snprintf(s->cwd, sizeof s->cwd, "%s", st->cwd);
     snprintf(s->summary, sizeof s->summary, "%s", st->summary);

@@ -11,6 +11,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "photo.h"
+
 typedef enum { RK_TEXT, RK_STOP, RK_CANCEL } ReplyKind;
 
 #define REPLY_BYTES 2048         /* a voice transcript can outgrow the keyboard */
@@ -24,24 +26,26 @@ typedef enum {
     RS_NONE, RS_SENDING, RS_QUEUED, RS_DELIVERED, RS_STOPPING, RS_STOPPED,
     RS_IGNORED, RS_CANCELLED, RS_FAILED
 } ReplyStatus;
-typedef enum { RR_TYPE, RR_SPEAK, RR_SEND, RR_EDIT, RR_DISCARD } ReplyItem;
-/* D-pad quick actions: ↑ speak; ← Continue (idle) or 待った! (working); → Verify (idle). */
-typedef enum { RQ_SPEAK, RQ_LEFT, RQ_RIGHT } ReplyQuick;
+typedef enum { RR_TYPE, RR_SPEAK, RR_PHOTO, RR_SEND, RR_EDIT, RR_REMOVE_PHOTO, RR_DISCARD } ReplyItem;
+/* D-pad quick actions: ↑ speak; ← Continue (idle) or 待った! (working); → Verify (idle); ↓ photo. */
+typedef enum { RQ_SPEAK, RQ_LEFT, RQ_RIGHT, RQ_PHOTO } ReplyQuick;
 typedef enum { VS_NONE, VS_RECORDING, VS_TRANSCRIBING } VoiceStatus;
 typedef enum { VO_IGNORED, VO_ADDED, VO_HELD, VO_FULL, VO_ERROR } VoiceOutcome;
 typedef enum { RB_NONE, RB_DRAFT, RB_QUEUED } ReplyBox;
 
 typedef struct {
-    ReplyItem rows[4];
+    ReplyItem rows[5];
     int n_rows;            /* the vertical list, top to bottom */
     ReplyBox box;          /* the box under the rows, if any */
-    ReplyItem box_items[4];
+    ReplyItem box_items[5];
     int n_box;             /* its buttons, left to right */
 } ReplyLayout;
 
 typedef struct {
     char draft[REPLY_BYTES];
-    bool allow_text, allow_stop; /* resolved session capabilities */
+    bool allow_text, allow_stop, allow_photo; /* resolved session capabilities */
+    Photo *photo;           /* attached to the draft; owned */
+    Photo *sent_photo;      /* carried by the reply in flight; owned */
     char sent[REPLY_BYTES]; /* text of the reply in flight */
     bool sent_typed;        /* typed, not a preset: it goes back to the draft if it is not delivered */
     char id[24];
@@ -58,12 +62,13 @@ typedef struct {
     char voice_held[REPLY_BYTES]; /* a transcript that arrived while the keyboard was open */
 } Reply;
 
-typedef enum { RA_NONE, RA_PUBLISH, RA_OPEN_IME, RA_WITHDRAW, RA_START_VOICE, RA_TOAST } ReplyActKind;
+typedef enum { RA_NONE, RA_PUBLISH, RA_OPEN_IME, RA_WITHDRAW, RA_START_VOICE, RA_TOAST, RA_OPEN_CAMERA } ReplyActKind;
 typedef struct {
     ReplyActKind kind;
     ReplyKind rkind;  /* RA_PUBLISH */
     char id[24];      /* RA_PUBLISH, RA_START_VOICE (the recording's id) */
     const char *text; /* RA_PUBLISH (RK_TEXT) and RA_OPEN_IME point into the Reply; RA_TOAST is static */
+    const Photo *photo; /* RA_PUBLISH: the photo to send with the text, or NULL; owned by the Reply */
 } ReplyAct;
 
 /* The hint band for a held direction: before, a ✕ glyph, after. greyed: the
@@ -78,6 +83,7 @@ extern const char *const REPLY_PRESET_CONTINUE;
 extern const char *const REPLY_PRESET_VERIFY;
 
 void reply_init(Reply *r);
+void reply_free(Reply *r); /* frees its photos; the Reply stays usable */
 /* idle/working describe the session; neither (unknown, or a decision pending) means no drawer. */
 ReplyLayout reply_layout(const Reply *r, bool idle, bool working);
 bool reply_selected(const Reply *r, const ReplyLayout *l, ReplyItem *out);
@@ -96,6 +102,12 @@ ReplyAct reply_activate(Reply *r, bool idle, bool working, const char *new_id, u
  * shows on the peek; the presets and 待った! behave as their old rows did. */
 ReplyAct reply_quick(Reply *r, ReplyQuick q, bool idle, bool working, const char *new_id, uint64_t now);
 ReplyHint reply_quick_hint(const Reply *r, ReplyQuick q, bool idle, bool working);
+/* A photo from the camera (ownership passes to the Reply). It joins the draft,
+ * opening the drawer on it; with no draft and a typed reply queued, it joins that
+ * reply, which is sent again (RA_PUBLISH). Dropped when photos aren't supported. */
+ReplyAct reply_photo_attach(Reply *r, Photo *p, const char *new_id, uint64_t now);
+/* The reply just sent couldn't be built (too big): it failed, draft and photo come back. */
+void reply_build_failed(Reply *r, uint64_t now);
 /* The keyboard closed; entered is false when it was cancelled. */
 ReplyAct reply_ime_done(Reply *r, const char *text, bool entered, const char *new_id, uint64_t now);
 void reply_on_state(Reply *r, const char *id, const char *state, uint64_t now);

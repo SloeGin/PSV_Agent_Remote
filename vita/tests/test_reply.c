@@ -1,3 +1,7 @@
+#include <stdlib.h>
+#include <string.h>
+
+#include "photo.h"
 #include "reply.h"
 #include "test.h"
 
@@ -522,6 +526,232 @@ static void t_sync_ends_recording_for_a_decision(void) {
     CHECK(!reply_sync(&r, true, 30)); /* transcribing: nothing left to end */
 }
 
+
+/* ---- photos ---- */
+
+static Photo *ph(void) {
+    uint8_t *b = malloc(4);
+    memcpy(b, "\xFF\xD8\xFF", 4);
+    return photo_new(b, 4, NULL);
+}
+
+static Reply with_photo_cap(void) {
+    Reply r = fresh();
+    r.allow_photo = true;
+    return r;
+}
+
+static bool in_box(const ReplyLayout *l, ReplyItem it) {
+    for (int i = 0; i < l->n_box; i++)
+        if (l->box_items[i] == it) return true;
+    return false;
+}
+
+static void t_photo_row_needs_cap(void) {
+    Reply r = fresh();
+    ReplyLayout l = reply_layout(&r, IDLE);
+    CHECK(l.n_rows == 2 && l.rows[0] == RR_TYPE && l.rows[1] == RR_SPEAK);
+    r.allow_photo = true;
+    l = reply_layout(&r, IDLE);
+    CHECK(l.n_rows == 3 && l.rows[2] == RR_PHOTO);
+}
+
+static void t_photo_row_opens_camera(void) {
+    Reply r = with_photo_cap();
+    r.drawer = RD_OPEN;
+    pick(&r, IDLE, RR_PHOTO);
+    CHECK(reply_activate(&r, IDLE, "x", 0).kind == RA_OPEN_CAMERA);
+}
+
+static void t_quick_photo(void) {
+    Reply r = with_photo_cap();
+    ReplyHint h = reply_quick_hint(&r, RQ_PHOTO, IDLE);
+    CHECK(h.show && !h.greyed);
+    CHECK_STR(h.before, "");
+    CHECK_STR(h.after, "take a photo");
+    CHECK(reply_quick(&r, RQ_PHOTO, IDLE, "x", 0).kind == RA_OPEN_CAMERA);
+    CHECK(reply_quick(&r, RQ_PHOTO, WORKING, "x", 0).kind == RA_OPEN_CAMERA);
+    Reply q = queued("describe first");
+    q.allow_photo = true;
+    CHECK(!reply_quick_hint(&q, RQ_PHOTO, WORKING).greyed); /* a queued reply takes the photo */
+    Reply n = fresh();
+    h = reply_quick_hint(&n, RQ_PHOTO, IDLE);
+    CHECK(h.show && h.greyed);
+    CHECK_STR(h.after, "photo — not supported");
+    CHECK(reply_quick(&n, RQ_PHOTO, IDLE, "x", 0).kind == RA_NONE);
+}
+
+static void t_attach_to_draft(void) {
+    Reply r = with_photo_cap();
+    set_draft(&r, "abc");
+    ReplyAct a = reply_photo_attach(&r, ph(), "x", 0);
+    CHECK(a.kind == RA_NONE && r.photo != NULL);
+    CHECK(r.drawer == RD_OPEN);
+    ReplyLayout l = reply_layout(&r, IDLE);
+    CHECK(l.box == RB_DRAFT && r.line == l.n_rows && r.col == 0);
+    CHECK(l.n_box == 5 && l.box_items[0] == RR_SEND && l.box_items[3] == RR_REMOVE_PHOTO &&
+          l.box_items[4] == RR_DISCARD);
+    reply_photo_attach(&r, ph(), "x", 0); /* replaces, freeing the first (ASan) */
+    CHECK(r.photo != NULL);
+    reply_free(&r);
+    CHECK(r.photo == NULL && r.sent_photo == NULL);
+}
+
+static void t_photo_only_draft_sendable(void) {
+    Reply r = with_photo_cap();
+    Photo *p = ph();
+    reply_photo_attach(&r, p, "x", 0);
+    CHECK(reply_has_peek(&r, 0));
+    ReplyLayout l = reply_layout(&r, IDLE);
+    CHECK(l.box == RB_DRAFT && l.box_items[0] == RR_SEND);
+    pick(&r, IDLE, RR_SEND);
+    ReplyAct a = reply_activate(&r, IDLE, "s1", 0);
+    CHECK(a.kind == RA_PUBLISH && a.rkind == RK_TEXT);
+    CHECK_STR(a.text, "");
+    CHECK(a.photo == p && r.sent_photo == p && r.photo == NULL);
+    reply_free(&r);
+}
+
+static void t_remove_photo(void) {
+    Reply r = with_photo_cap();
+    set_draft(&r, "keep me");
+    reply_photo_attach(&r, ph(), "x", 0);
+    pick(&r, IDLE, RR_REMOVE_PHOTO);
+    ReplyAct a = reply_activate(&r, IDLE, "x", 0);
+    CHECK(a.kind == RA_NONE && r.photo == NULL);
+    CHECK_STR(r.draft, "keep me");
+    ReplyLayout l = reply_layout(&r, IDLE);
+    CHECK(!in_box(&l, RR_REMOVE_PHOTO));
+}
+
+static void t_attach_to_queued_resends(void) {
+    Reply r = queued("hello");
+    r.allow_photo = true;
+    Photo *p = ph();
+    ReplyAct a = reply_photo_attach(&r, p, "q2", 500);
+    CHECK(a.kind == RA_PUBLISH && a.rkind == RK_TEXT && a.photo == p);
+    CHECK_STR(a.id, "q2");
+    CHECK_STR(a.text, "hello");
+    CHECK(r.status == RS_SENDING && r.photo == NULL && r.sent_photo == p);
+    reply_on_state(&r, "q2", "queued", 600);
+    ReplyLayout l = reply_layout(&r, WORKING);
+    CHECK(l.box == RB_QUEUED && l.n_box == 3 && l.box_items[0] == RR_EDIT &&
+          l.box_items[1] == RR_REMOVE_PHOTO && l.box_items[2] == RR_DISCARD);
+    reply_free(&r);
+}
+
+static void t_remove_photo_on_queued_resends(void) {
+    Reply r = queued("hello");
+    r.allow_photo = true;
+    reply_photo_attach(&r, ph(), "q2", 500);
+    reply_on_state(&r, "q2", "queued", 600);
+    pick(&r, WORKING, RR_REMOVE_PHOTO);
+    ReplyAct a = reply_activate(&r, WORKING, "q3", 700);
+    CHECK(a.kind == RA_PUBLISH && a.photo == NULL);
+    CHECK_STR(a.id, "q3");
+    CHECK_STR(a.text, "hello");
+    CHECK(r.sent_photo == NULL);
+}
+
+static void t_edit_queued_keeps_photo(void) {
+    Reply r = queued("hello");
+    r.allow_photo = true;
+    Photo *p = ph();
+    reply_photo_attach(&r, p, "q2", 500);
+    reply_on_state(&r, "q2", "queued", 600);
+    pick(&r, WORKING, RR_EDIT);
+    reply_activate(&r, WORKING, "x", 0);
+    ReplyAct a = reply_ime_done(&r, "hello there", true, "q3", 700);
+    CHECK(a.kind == RA_PUBLISH && a.photo == p);
+    CHECK_STR(a.text, "hello there");
+    reply_free(&r);
+}
+
+static void t_failed_restores_photo(void) {
+    Reply r = with_photo_cap();
+    set_draft(&r, "words");
+    Photo *p = ph();
+    reply_photo_attach(&r, p, "x", 0);
+    pick(&r, IDLE, RR_SEND);
+    reply_activate(&r, IDLE, "s1", 0);
+    reply_on_state(&r, "s1", "failed", 100);
+    CHECK_STR(r.draft, "words");
+    CHECK(r.photo == p && r.sent_photo == NULL);
+    reply_free(&r);
+
+    r = with_photo_cap(); /* a draft photo already there wins; the sent one is dropped */
+    reply_photo_attach(&r, ph(), "x", 0);
+    pick(&r, IDLE, RR_SEND);
+    reply_activate(&r, IDLE, "s1", 0);
+    Photo *newer = ph();
+    set_draft(&r, "a new draft"); /* with no draft, the photo would join the reply in flight */
+    reply_photo_attach(&r, newer, "x", 0);
+    reply_on_state(&r, "s1", "failed", 100);
+    CHECK(r.photo == newer && r.sent_photo == NULL);
+    reply_free(&r);
+}
+
+static void t_timeout_restores_photo(void) {
+    Reply r = with_photo_cap();
+    Photo *p = ph();
+    reply_photo_attach(&r, p, "x", 0);
+    pick(&r, IDLE, RR_SEND);
+    reply_activate(&r, IDLE, "s1", 0);
+    CHECK(reply_tick(&r, REPLY_ACK_MS + 1).kind == RA_WITHDRAW);
+    CHECK(r.photo == p && r.sent_photo == NULL);
+    reply_free(&r);
+}
+
+static void t_stopped_restores_photo(void) {
+    Reply r = queued("after the turn");
+    r.allow_photo = true;
+    Photo *p = ph();
+    reply_photo_attach(&r, p, "q2", 0);
+    reply_on_state(&r, "q2", "queued", 0);
+    reply_quick(&r, RQ_LEFT, WORKING, "m2", 0);
+    CHECK_STR(r.draft, "after the turn");
+    CHECK(r.photo == p && r.sent_photo == NULL);
+    reply_free(&r);
+}
+
+static void t_delivered_frees_photo(void) {
+    Reply r = with_photo_cap();
+    reply_photo_attach(&r, ph(), "x", 0);
+    pick(&r, IDLE, RR_SEND);
+    reply_activate(&r, IDLE, "s1", 0);
+    reply_on_state(&r, "s1", "delivered", 100);
+    CHECK(r.sent_photo == NULL && r.photo == NULL);
+}
+
+static void t_discard_frees_photo(void) {
+    Reply r = with_photo_cap();
+    set_draft(&r, "x");
+    reply_photo_attach(&r, ph(), "x", 0);
+    pick(&r, IDLE, RR_DISCARD);
+    reply_activate(&r, IDLE, "x", 0);
+    CHECK(r.photo == NULL && r.draft[0] == 0);
+}
+
+static void t_build_failed(void) {
+    Reply r = with_photo_cap();
+    set_draft(&r, "too much");
+    Photo *p = ph();
+    reply_photo_attach(&r, p, "x", 0);
+    pick(&r, IDLE, RR_SEND);
+    reply_activate(&r, IDLE, "s1", 0);
+    reply_build_failed(&r, 50);
+    CHECK(r.status == RS_FAILED);
+    CHECK_STR(r.draft, "too much");
+    CHECK(r.photo == p && r.sent_photo == NULL);
+    reply_free(&r);
+}
+
+static void t_attach_without_cap_drops(void) {
+    Reply r = fresh();
+    CHECK(reply_photo_attach(&r, ph(), "x", 0).kind == RA_NONE);
+    CHECK(r.photo == NULL);
+}
+
 int main(void) {
     RUN(t_sync_ends_recording_for_a_decision);
     RUN(t_quick_presets_when_idle);
@@ -557,5 +787,21 @@ int main(void) {
     RUN(t_reply_discard_draft);
     RUN(t_reply_sync_yields_to_request);
     RUN(t_reply_new_reply_replaces);
+    RUN(t_photo_row_needs_cap);
+    RUN(t_photo_row_opens_camera);
+    RUN(t_quick_photo);
+    RUN(t_attach_to_draft);
+    RUN(t_photo_only_draft_sendable);
+    RUN(t_remove_photo);
+    RUN(t_attach_to_queued_resends);
+    RUN(t_remove_photo_on_queued_resends);
+    RUN(t_edit_queued_keeps_photo);
+    RUN(t_failed_restores_photo);
+    RUN(t_timeout_restores_photo);
+    RUN(t_stopped_restores_photo);
+    RUN(t_delivered_frees_photo);
+    RUN(t_discard_frees_photo);
+    RUN(t_build_failed);
+    RUN(t_attach_without_cap_drops);
     return TEST_RESULT();
 }
