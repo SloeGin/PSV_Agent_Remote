@@ -21,7 +21,7 @@ function connection(status) {
   if (status.state === 'broker') Object.assign(broker, { description: 'unreachable', icon: ['error', 'errorForeground'], tooltip: status.message });
   else if (status.state !== 'running') Object.assign(broker, { description: status.state || 'stopped', icon: ['circle-slash', undefined], tooltip: status.message });
   const vita = { id: 'vita', label: 'Vita' };
-  if (!status.vita) Object.assign(vita, { description: 'unknown', icon: ['question', undefined] });
+  if (!status.vita || status.sessions === null) Object.assign(vita, { description: 'unknown', icon: ['question', undefined] });
   else {
     const online = status.vita.online === true ? 'online' : status.vita.online === false ? 'offline' : 'unknown';
     vita.description = status.vita.mode ? `${online} · ${status.vita.mode}` : online;
@@ -50,7 +50,7 @@ function sessions(status) {
   const groups = [];
   for (const [agent, label] of AGENTS) {
     const children = status.sessions.filter((s) => s.agent === agent).map((s) => ({
-      id: `session:${s.sid}`, label: s.project, description: STATE_TEXT[s.state] || s.state,
+      id: `session:${s.sid}`, label: s.project, description: (STATE_TEXT[s.state] || s.state) + (s.readOnly ? ' · read only' : ''),
       icon: STATE_ICON[s.state] || ['circle-outline', undefined],
       tooltip: `${label} · ${s.project} · ${STATE_TEXT[s.state] || s.state}${s.local ? ' · bridged by this computer' : ''}`,
     }));

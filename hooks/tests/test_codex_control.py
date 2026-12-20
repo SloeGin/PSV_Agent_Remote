@@ -261,7 +261,10 @@ def test_watch_reports_unknown_sessions_while_disconnected():
     def refuse():
         raise BusError("connect failed: refused")
     watch = BrokerWatch(refuse, clock=lambda: 0.0)
+    watch.feed("claude/psv/online", b"1")
+    watch.feed("claude/psv/mode", b"sofa")
     watch.poll()
+    assert watch.snapshot(set())["vita"] == {"online": None, "mode": None}
     assert watch.snapshot(set())["sessions"] is None
 
 
@@ -620,3 +623,39 @@ def test_watch_polls_and_closes_transcriber(monkeypatch, tmp_path):
     manager.watch(Config(state_dir=tmp_path), "host", voice=VOICE)
     assert made[0].voice == VOICE and made[0].polls == 1 and made[0].closed
     assert controls[0].panel["voice"]["state"] == "active"
+
+
+def test_recovery_checks_broker_before_restarting_and_waits_for_healthy_session():
+    from psv_remote.vscode_client import BrokerRecovery
+    from unittest.mock import Mock
+
+    clock = [0]
+    connect = Mock(side_effect=[BusError("offline"), Mock(), Mock()])
+    recovery = BrokerRecovery(connect, clock=lambda: clock[0])
+    down = dict(mode="extension", run_id="a", broker={"reachable": False}, sessions=None)
+    assert not recovery.needs_restart(down)
+    clock[0] = 14
+    assert not recovery.needs_restart(down) and not connect.called
+    clock[0] = 15
+    assert not recovery.needs_restart(down)
+    clock[0] = 45
+    assert recovery.needs_restart(down)
+    replacement = dict(down, run_id="b")
+    assert not recovery.needs_restart(replacement)
+    clock[0] = 120
+    assert not recovery.needs_restart(replacement) and connect.call_count == 2
+    assert not recovery.needs_restart(dict(replacement, broker={"reachable": True}, sessions=[]))
+    assert not recovery.needs_restart(replacement)
+    clock[0] += 16
+    assert recovery.needs_restart(replacement)
+
+
+def test_manual_reconnect_only_restarts_disconnected_extension_manager():
+    from psv_remote.vscode_client import BrokerRecovery
+
+    recovery = BrokerRecovery(lambda: pytest.fail("unexpected probe"))
+    down = dict(mode="extension", run_id="a", broker={"reachable": False}, sessions=None)
+    assert not recovery.needs_restart(dict(down, mode="persistent"), manual=True)
+    assert not recovery.needs_restart(dict(down, sessions=[]), manual=True)
+    assert not recovery.needs_restart(dict(down, broker=None), manual=True)
+    assert recovery.needs_restart(down, manual=True)

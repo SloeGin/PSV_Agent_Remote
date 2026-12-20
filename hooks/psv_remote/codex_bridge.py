@@ -42,8 +42,19 @@ class CodexProfile(AgentProfile):
         bridge._reply_state(rid, "queued")
 
 
+class StatusProfile(AgentProfile):
+    name = "codex"
+    capabilities = dict.fromkeys(CodexProfile.capabilities, False)
+
+    def session_view(self, raw):
+        view = session_view(raw)
+        view.items = [{"k": "assistant", "t": "Read only · 请在电脑上操作"}]
+        return view
+
+
 def run(bus, native, cfg, host_id):
-    return _run(bus, native, cfg, host_id, CodexProfile())
+    profile = StatusProfile() if native.client == "read-only" else CodexProfile()
+    return _run(bus, native, cfg, host_id, profile)
 
 
 # For tests and callers that constructed the bridge directly.

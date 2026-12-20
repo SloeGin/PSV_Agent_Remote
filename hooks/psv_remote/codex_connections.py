@@ -256,7 +256,8 @@ class AppServer(AppServerClient):
                     self.metadata = self._call("thread/resume", {"threadId": thread_id, "excludeTurns": True})
                     break
                 except RpcError as error:
-                    if "is empty" not in str(error) or time.monotonic() >= deadline:
+                    pending = "is empty" in str(error) or "no rollout found for thread id" in str(error)
+                    if not pending or time.monotonic() >= deadline:
                         raise
                     time.sleep(0.1)
             self.snapshot(force=True)

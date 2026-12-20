@@ -22,7 +22,7 @@ additional API key.
    ```
 
 2. In VS Code, run **Extensions: Install from VSIX…**, select
-   `dist/psv-agent-remote-0.1.0.vsix`, and enable it in a trusted window. For a
+   `dist/psv-agent-remote-0.1.1.vsix`, and enable it in a trusted window. For a
    Remote SSH window, also install it on that host (**Install in SSH: host**).
 3. Run **PSV Agent Remote: Configure** and set **Broker Host** and **Broker Port**,
    or reuse the existing configuration file below. Open Codex and use it normally.
@@ -140,3 +140,11 @@ by Git. Only production Python sources are copied; local probes and user
 configuration are excluded. This local VSIX is not published to the Marketplace.
 
 Dependency license metadata is included inside each bundled wheel.
+
+## Read-only Codex sessions
+
+With frontend discovery enabled, the manager also looks for active local Codex
+writer locks. Sessions without a control connection appear as **read only**.
+The bridge uses task events in the local session log to estimate activity and
+shares the working directory and status with the broker. Conversation text
+stays local for these sessions. Use the computer for replies and approvals.

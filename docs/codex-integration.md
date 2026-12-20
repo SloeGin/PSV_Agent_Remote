@@ -21,6 +21,21 @@ reopening VS Code starts it again. The MQTT broker is managed separately.
 Python 3.11+ must be installed. The VSIX includes the bridge's Python dependencies;
 no checkout or pip installation is needed on the machine installing it.
 
+## Local sessions without a control connection
+
+With frontend discovery enabled (the extension default or `--experimental-ipc`),
+the manager also checks local Codex writer locks for unarchived CLI and VS Code
+threads. A held lock can expose a **read-only** session even when the frontend
+or shared App Server is unavailable. An old lock file alone does not qualify.
+The default App Server socket is retried even if Codex starts after the manager.
+
+The manager reads task boundaries in the local session log to estimate running
+or idle status. It publishes the working directory and status without conversation
+text. Approvals, questions, replies and Stop require a control connection.
+A live frontend or App Server route takes priority for the same session and
+counts first toward the session limit. Older Codex versions without writer
+locks cannot use this fallback.
+
 ## Supported features and limits
 
 | Feature | Supported behavior |
@@ -116,11 +131,18 @@ service running while you are logged out.
 
 ## CLI: existing shared App Server runtime
 
-CLI use requires **two running services**: a shared Codex App Server and the PSV
+Remote control of CLI sessions requires **two running services**: a shared Codex App Server and the PSV
 bridge manager. The CLI must connect to that same App Server. A normally started
 standalone CLI cannot be attached by starting another server afterward.
 
-On Codex versions supporting remote CLI sessions, start the shared server first:
+With Codex CLI 0.179.0 and a server already listening on the default local
+socket, plain `codex` joined that server in a local test. The manager checks
+that socket automatically when no custom sockets are configured. To select it
+explicitly, use `codex --remote unix://`. The [CLI reference](https://developers.openai.com/codex/cli/reference/)
+also describes `--no-daemon`, which prevents joining the shared server and
+cannot be combined with `--remote`.
+
+For an explicit socket, start the shared server first:
 
 ```bash
 codex app-server --listen unix:///absolute/path/to/control.sock
@@ -148,3 +170,35 @@ Requests already pending before attachment may need to be answered on the comput
 The server and manager must remain running. `tools/service.py` can keep the
 manager running (see above); the App Server is yours to keep running. The official [Codex App Server documentation](https://developers.openai.com/codex/app-server/)
 describes the public server protocol; the VS Code frontend interface is internal.
+
+## Shin Azabu and Herdr over SSH
+
+Shin Azabu starts a private Codex App Server for each new or resumed Codex
+terminal using herdr-core's `terminal.run`. The same launcher travels to SSH
+machines in the terminal command. It runs in the room's working directory.
+Closing the terminal ends that pane's server.
+
+Run the updated manager on **each machine that runs Codex**, with that user's
+broker configuration and a unique host ID. From the PSV repository on that machine:
+
+```bash
+hooks/.venv/bin/python hooks/psv_codex.py watch --host-id "$(hostname)"
+```
+
+Keep an existing unique host ID if one is already configured. A running manager
+must be restarted after updating its code. Do not run two managers for the same
+host. The default manager and `watch --experimental-ipc` both discover sockets
+under `~/.cache/shinazabu/codex/pane.XXXXXXXX/control.sock` while running.
+No VS Code extension, socket forwarding, or extra TCP port is required.
+The broker connection stays on each machine. The Office launcher carries no
+MQTT credentials.
+
+The regular Herdr menu may still launch `codex --no-daemon`. Existing standalone
+sessions do not change. A failed private server startup falls back to that
+standalone command. Set `SHINAZABU_CODEX_SERVER=0` in the Office backend environment
+to use standalone launches everywhere. Standalone sessions can appear as
+read-only with `--experimental-ipc`.
+
+Local verification used Codex CLI 0.179.0, a loopback model fixture and two
+pseudo-terminals. Discovery, reply, interruption, resume and independent shutdown
+were verified. The test did not use a live SSH target or Vita hardware.

@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 from . import kiro_registry
+from .bus import BusError, open_bus
 from .codex_control import configuration_key, configuration_summary, control_path, request
 
 
@@ -199,6 +200,39 @@ def read_commands(stream, handle, stopped) -> None:
         stopped.set()
 
 
+class BrokerRecovery:
+    """Recover a stranded extension manager without cycling during a broker outage."""
+
+    def __init__(self, connect, clock=time.monotonic):
+        self.connect, self.clock = connect, clock
+        self.failed_run = None
+        self.attempted = False
+
+    def needs_restart(self, state, manual=False):
+        reachable = (state.get("broker") or {}).get("reachable")
+        if reachable is True and state.get("sessions") is not None:
+            self.attempted = False
+        if state.get("mode") != "extension" or reachable is not False or state.get("sessions") is not None:
+            self.failed_run = None
+            return False
+        if manual:
+            self.attempted = True
+            return True
+        now = self.clock()
+        if self.failed_run != state["run_id"]:
+            self.failed_run = state["run_id"]
+            self.next_probe = now + 15  # allow the manager's own 10s retry first
+        if self.attempted or now < self.next_probe:
+            return False
+        self.next_probe = now + 30
+        try:
+            self.connect().close()
+        except BusError:
+            return False
+        self.attempted = True  # rearm only after a healthy subscription
+        return True
+
+
 def run_client(cfg, host_id, options, replace=False):
     if not cfg.enabled:
         emit("status", state="disabled", message="Bridge disabled in the shared configuration.")
@@ -214,6 +248,7 @@ def run_client(cfg, host_id, options, replace=False):
     ours = configuration_summary(cfg, host_id, options)
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
     logfile = control_path(cfg, host_id).with_suffix(".log")
+    recovery = BrokerRecovery(lambda: open_bus(cfg))
     spawned = None
     next_spawn = 0
     offset = 0
@@ -226,7 +261,8 @@ def run_client(cfg, host_id, options, replace=False):
                 if state.get("configuration") != key:
                     action, message = resolve_conflict(state, ours, replace)
                     if action == "replace":
-                        request(cfg, host_id, "stop")
+                        request(cfg, host_id, "stop", run_id=state["run_id"])
+                        replace = False
                         stopped.wait(1)
                         continue
                     if message != last_message: emit("log", message=message)
@@ -234,6 +270,12 @@ def run_client(cfg, host_id, options, replace=False):
                     emit("status", state="conflict", message=message)
                 else:
                     state = request(cfg, host_id, "lease", client)
+                    if state["configuration"] == key and recovery.needs_restart(state, replace):
+                        replace = False
+                        emit("log", message="Restarting the disconnected extension manager.")
+                        request(cfg, host_id, "stop", run_id=state["run_id"])
+                        stopped.wait(1)
+                        continue
                     status = running_status(state, logfile, kiro_status(cfg, host_id, folders))
                     emit(status.pop("type"), **status)
                     last_message = None

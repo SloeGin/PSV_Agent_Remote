@@ -114,3 +114,25 @@ def test_frontend_start_sends_local_image_after_text(monkeypatch):
     request = calls[0][1]["turnStart"]["request"]
     assert request["input"] == [{"type": "text", "text": "look", "text_elements": []},
                                 {"type": "localImage", "path": "/p.jpg"}]
+
+
+def test_fresh_app_server_can_list_thread_before_rollout_exists(monkeypatch):
+    from psv_remote.codex_connections import AppServerClient
+
+    peer = Peer()
+    monkeypatch.setattr(AppServerClient, "__init__", lambda self, path: setattr(self, "peer", peer))
+    monkeypatch.setattr(AppServer, "loaded", lambda self: ["native"])
+    calls = []
+    original = AppServerClient._call
+
+    def call(self, method, params):
+        if method != "thread/resume":
+            return original(self, method, params)
+        calls.append(params["threadId"])
+        if len(calls) == 1:
+            raise RpcError("no rollout found for thread id native")
+        return {}
+
+    monkeypatch.setattr(AppServer, "_call", call)
+    assert AppServer("test.sock", "native").state["id"] == "native"
+    assert calls == ["native", "native"]

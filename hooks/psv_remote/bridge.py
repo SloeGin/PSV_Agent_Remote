@@ -342,7 +342,7 @@ class Bridge:
             return
         if rid in self.ledger.seen():
             return
-        if kind == "invalid":  # a photo that can't be delivered fails the whole reply
+        if kind == "invalid" or not self.profile.capabilities.get("stop" if kind == "stop" else "reply"):
             self.ledger.mark(rid)
             self._reply_state(rid, "failed")
             self._clear_reply()

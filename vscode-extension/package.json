@@ -3,7 +3,7 @@
   "displayName": "PSV Agent Remote",
   "icon": "media/icon.png",
   "description": "Connect local Codex sessions to your PlayStation Vita remote.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "psv-agent-remote",
   "license": "UNLICENSED",
   "engines": { "vscode": "^1.96.0" },
@@ -18,7 +18,7 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "prepare-runtime": "python3 scripts/prepare_runtime.py",
-    "package": "npm run prepare-runtime && vsce package --no-dependencies --allow-missing-repository --skip-license --out dist/psv-agent-remote-0.1.0.vsix"
+    "package": "npm run prepare-runtime && vsce package --no-dependencies --allow-missing-repository --skip-license --out dist/psv-agent-remote-0.1.1.vsix"
   },
   "devDependencies": { "@vscode/vsce": "^3.6.2" },
   "contributes": {

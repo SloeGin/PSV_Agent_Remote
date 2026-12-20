@@ -50,10 +50,11 @@ test('failed kiro start shows its error and can be started again', () => {
 });
 
 test('an unreachable broker is shown in the connection section', () => {
-  const tree = buildTree({ ...STATUS, state: 'broker', message: "Can't reach the MQTT broker at 127.0.0.1:1883" }, []);
+  const tree = buildTree({ ...STATUS, state: 'broker', sessions: null, message: "Can't reach the MQTT broker at 127.0.0.1:1883" }, []);
   const broker = find(tree, 'broker');
   assert.equal(broker.description, 'unreachable');
   assert.match(broker.tooltip, /Can't reach/);
+  assert.equal(find(tree, 'vita').description, 'unknown');
 });
 
 test('older manager shows update hint', () => {
@@ -137,4 +138,9 @@ test('manifest contributes voice settings and the download command', () => {
     assert.ok(settings[`psvAgentRemote.voice.${key}`], key);
   assert.equal(settings['psvAgentRemote.voice.language'].default, 'auto');
   assert.ok(manifest.contributes.commands.some((c) => c.command === 'psvAgentRemote.downloadVoiceModel'));
+});
+
+test('local Codex sessions without a control socket are marked read only', () => {
+  const tree = buildTree({ ...STATUS, sessions: [{ ...STATUS.sessions[1], readOnly: true }] }, []);
+  assert.match(find(tree, 'session:c1').description, /read only/);
 });

@@ -91,6 +91,9 @@ class AppServerDiscovery:
                 continue  # a thread may close between list and read
             if info.get("source") not in ("cli", "vscode"):
                 continue  # never surface spawned agents as interactive sessions
+            # Codex 0.179 also reports title generation as a loaded vscode thread.
+            if info.get("threadSource") == "thread_title":
+                continue
             if self.cwd is None or info.get("cwd") == self.cwd:
                 routes.append(Route("app-server", self.path, sid))
         return routes

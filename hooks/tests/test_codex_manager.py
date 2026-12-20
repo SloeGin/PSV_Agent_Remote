@@ -109,3 +109,64 @@ def test_discovery_disconnect_isolated_backoff_and_reconnect():
     clock[0] = 3
     assert slot.scan() == [route()] and len(clients) == 2
     slot.close()
+
+
+def test_local_status_yields_to_control_routes_even_at_capacity(tmp_path):
+    manager, spawned, _ = setup(tmp_path)
+    manager.limit = 1
+    local = route(transport="local")
+    manager.reconcile([local])
+    manager.reconcile([route("other", transport="local"), local, route(transport="app-server")])
+    assert spawned[0].terminated and manager.workers["thread"].route.transport == "app-server"
+    manager.reconcile([local, route()])
+    assert spawned[1].terminated and manager.workers["thread"].route.transport == "ipc"
+    manager.close()
+
+
+def test_office_discovery_tracks_private_sockets_without_restart(tmp_path, monkeypatch):
+    import socket
+    from contextlib import ExitStack
+    from psv_remote import codex_manager
+
+    opened, closed = [], []
+
+    class Client:
+        def __init__(self, path, cwd):
+            assert cwd == "/repo"
+            self.path = path
+            opened.append(path)
+
+        def scan(self):
+            return [self.path]
+
+        def close(self):
+            closed.append(self.path)
+
+    monkeypatch.setattr(codex_manager, "AppServerDiscovery", Client)
+    # macOS limits Unix socket paths to 103 bytes.
+    monkeypatch.chdir(tmp_path)
+    root = Path("codex")
+    excluded = root / "pane.excluded/control.sock"
+    office = codex_manager.OfficeDiscovery(root, "/repo", [excluded])
+    assert office.scan() == []
+    with ExitStack() as stack:
+        def pane(name):
+            path = root / ("pane." + name) / "control.sock"
+            path.parent.mkdir(mode=0o700, parents=True)
+            sock = stack.enter_context(socket.socket(socket.AF_UNIX))
+            sock.bind(str(path))
+            return path
+
+        pane("excluded")
+        first = pane("00000001")
+        pane("insecure").parent.chmod(0o755)
+        (root / "pane.linklink").symlink_to(first.parent.resolve())
+        assert office.scan() == [first]
+        second = pane("00000002")
+        target = second.rename(root / "daemon.sock")
+        second.symlink_to(target.resolve())
+        assert office.scan() == opened == [first, second]
+        first.unlink()
+        assert office.scan() == [second] and closed == [first]
+        office.close()
+        assert closed == [first, second]

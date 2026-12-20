@@ -10,6 +10,7 @@ from pathlib import Path
 from psv_remote.bus import open_bus
 from psv_remote.codex_bridge import run
 from psv_remote.codex_connections import AppServer, FrontendIPC
+from psv_remote.codex_local import LocalStatus
 from psv_remote.rpc import DependencyError
 from psv_remote.codex_manager import watch
 from psv_remote.config import load_config
@@ -24,7 +25,7 @@ def voice_options(args) -> dict:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("transport", choices=("app-server", "ipc", "watch", "vscode-client"))
+    parser.add_argument("transport", choices=("app-server", "ipc", "local", "watch", "vscode-client"))
     parser.add_argument("--thread", help="Exact ID of an existing live Codex thread (single bridge)")
     parser.add_argument("--socket", type=Path, help="Existing runtime's Unix socket")
     parser.add_argument("--host-id", default=socket.gethostname(), help="Stable broker-wide identity for this host")
@@ -61,7 +62,7 @@ def main():
     if managed:
         app_paths = args.app_server_socket
         default_app = root / "app-server-control/app-server-control.sock"
-        if not app_paths and (not args.experimental_ipc or default_app.exists()):
+        if not app_paths:  # The daemon may start after the manager.
             app_paths = [default_app]
         options = dict(ipc_path=(args.ipc_socket or root / "ipc/ipc.sock") if args.experimental_ipc else None,
                        database=args.state_db or root / "state_5.sqlite", app_paths=app_paths,
@@ -71,7 +72,12 @@ def main():
             from psv_remote.vscode_client import run_client
             return run_client(cfg, args.host_id, options, args.replace_managed)
         return watch(cfg, args.host_id, **options, lease_managed=args.lease_managed)
-    path = args.socket or root / ("ipc/ipc.sock" if args.transport == "ipc" else "app-server-control/app-server-control.sock")
+    if args.transport == "local":
+        path = args.state_db or root / "state_5.sqlite"
+    elif args.transport == "ipc":
+        path = args.socket or root / "ipc/ipc.sock"
+    else:
+        path = args.socket or root / "app-server-control/app-server-control.sock"
     sid = scoped_session_id("codex", args.host_id, args.thread)
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
     # One local bridge for this broker session; never replace another listener.
@@ -82,7 +88,8 @@ def main():
             parser.error("A bridge for this Codex thread is already running")
         native = bus = None
         try:
-            native = (FrontendIPC if args.transport == "ipc" else AppServer)(path, args.thread)
+            connection = {"ipc": FrontendIPC, "app-server": AppServer, "local": LocalStatus}
+            native = connection[args.transport](path, args.thread)
             bus = open_bus(cfg)
             run(bus, native, cfg, args.host_id)
         finally:

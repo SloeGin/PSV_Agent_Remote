@@ -145,7 +145,7 @@ npm run package
 ```
 
 1. In VS Code, run **Extensions: Install from VSIX…** and select
-   `vscode-extension/dist/psv-agent-remote-0.1.0.vsix`.
+   `vscode-extension/dist/psv-agent-remote-0.1.1.vsix`.
 2. Run **PSV Agent Remote: Configure** and set **Broker Host** to your broker's
    address. Alternatively, reuse the configuration file shown above.
 3. Open Codex and use it normally. The **PSV Agent Remote** panel in the Activity

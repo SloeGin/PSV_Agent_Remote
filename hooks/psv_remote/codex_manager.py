@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -12,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .codex_discovery import AppServerDiscovery, IPCDiscovery
+from .codex_local import LocalDiscovery
 from .bus import BusError, open_bus
 from .codex_control import ManagerControl, configuration_key, configuration_summary
 from .config import DEFAULT_PATH, LEGACY_PATH
@@ -50,7 +52,8 @@ class Supervisor:
 
     def _spawn(self, route):
         entry = Path(__file__).resolve().parents[1] / "psv_codex.py"
-        args = [sys.executable, str(entry), route.transport, "--socket", str(route.socket_path),
+        option = "--state-db" if route.transport == "local" else "--socket"
+        args = [sys.executable, str(entry), route.transport, option, str(route.socket_path),
                 "--thread", route.thread_id, "--host-id", self.host_id]
         if route.transport == "ipc":
             args.append("--experimental-ipc")
@@ -72,7 +75,8 @@ class Supervisor:
         # Frontend IPC wins when a shared server also reports the same native ID.
         # Broker identity is agent+host+thread, not the discovery endpoint.
         desired = {}
-        for route in sorted(routes, key=lambda route: route.transport != "ipc"):
+        priority = {"ipc": 0, "app-server": 1, "local": 2}
+        for route in sorted(routes, key=lambda route: priority[route.transport]):
             desired.setdefault(route.thread_id, route)
         desired = dict(list(desired.items())[:self.limit])
         for sid, worker in list(self.workers.items()):
@@ -190,6 +194,8 @@ class BrokerWatch:
             self.projects[sid] = project
             self.sessions[sid] = {"sid": sid, "agent": str(data.get("agent") or "claude"),
                                   "project": project, "state": str(data.get("state") or "unknown")}
+            if data.get("client") == "read-only":
+                self.sessions[sid]["readOnly"] = True
 
     def project_of(self, sid: str) -> str | None:
         return self.projects.get(sid)
@@ -223,6 +229,7 @@ class BrokerWatch:
             except Exception:
                 pass
         self.bus, self.retry_at, self.down = None, self.clock() + self.RETRY_S, True
+        self.online = self.mode = None
         self.sessions.clear()  # retained values come again on the next subscription
 
     def snapshot(self, local_sids: set[str]) -> dict:
@@ -290,6 +297,50 @@ class DiscoverySlot:
             self.client = None
 
 
+class OfficeDiscovery:
+    """One private Unix socket per local Shin Azabu pane, added and removed live."""
+
+    def __init__(self, root, cwd=None, exclude=()):
+        self.root, self.cwd = root, cwd
+        self.exclude = set(exclude)
+        self.slots = {}
+
+    def _sockets(self):
+        try:
+            root = self.root.lstat()
+            if not stat.S_ISDIR(root.st_mode) or root.st_uid != os.getuid() or root.st_mode & 0o022:
+                return
+            for pane in self.root.glob("pane.????????"):
+                path = pane / "control.sock"
+                if path in self.exclude:
+                    continue
+                try:
+                    folder = pane.lstat()
+                    if (not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.getuid()
+                            or folder.st_mode & 0o077):
+                        continue
+                    sock = path.stat()  # Codex links to a socket in its per-user daemon directory.
+                    if stat.S_ISSOCK(sock.st_mode) and sock.st_uid == os.getuid():
+                        yield path
+                except OSError:
+                    continue  # a pane can close at any point
+        except OSError:
+            return
+
+    def scan(self):
+        paths = set(self._sockets())
+        for path in self.slots.keys() - paths:
+            self.slots.pop(path).close()
+        for path in sorted(paths - self.slots.keys()):
+            self.slots[path] = DiscoverySlot(lambda path=path: AppServerDiscovery(path, self.cwd))
+        return [route for slot in self.slots.values() for route in slot.scan()]
+
+    def close(self):
+        for slot in self.slots.values():
+            slot.close()
+        self.slots.clear()
+
+
 def watch(cfg, host_id, *, ipc_path=None, database=None, app_paths=(), cwd=None, limit=16, lease_managed=False,
           voice=None):
     digest = hashlib.sha256(host_id.encode()).hexdigest()[:16]
@@ -301,6 +352,10 @@ def watch(cfg, host_id, *, ipc_path=None, database=None, app_paths=(), cwd=None,
         slots.append(DiscoverySlot(lambda: IPCDiscovery(ipc_path, database, cwd)))
     for path in dict.fromkeys(app_paths):
         slots.append(DiscoverySlot(lambda path=path: AppServerDiscovery(path, cwd)))
+    # Office panes are ordinary App Servers. No frontend IPC or VS Code required.
+    slots.append(OfficeDiscovery(Path.home() / ".cache/shinazabu/codex", cwd, app_paths))
+    if ipc_path is not None and database is not None:
+        slots.append(DiscoverySlot(lambda: LocalDiscovery(database, cwd)))
     supervisor = Supervisor(cfg, host_id, limit)
     options = dict(ipc_path=ipc_path, database=database, app_paths=list(app_paths), cwd=cwd, limit=limit,
                    voice=voice or {"enabled": True})
