@@ -337,6 +337,10 @@ cases; inspect `git status` before publishing. VSIX packaging copies production
 Python files and pinned dependency wheels, excluding local configuration and
 research artifacts.
 
+## License
+
+MIT, see [LICENSE](LICENSE), except for the parts below.
+
 Fonts are subsets of Noto Sans SC, JetBrains Mono and Space Grotesk, under the
 SIL Open Font License (`vita/assets/OFL-*.txt`). Vendored cJSON and Eclipse Paho
 MQTTPacket retain their licenses in `vita/third_party/`. The VSIX includes dependency
