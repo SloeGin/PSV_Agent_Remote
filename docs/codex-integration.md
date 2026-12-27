@@ -1,5 +1,7 @@
 # Codex setup and support
 
+> This describes the Python bridge in `hooks/`, which the VS Code extension and Shin Azabu no longer use. See the [README](../README.md).
+
 Codex support is **experimental** and currently requires a local macOS or Linux
 agent. The bridge connects existing live conversations to the Vita; it does not
 launch an agent or install Claude hooks.

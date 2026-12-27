@@ -1,5 +1,7 @@
 # Kiro support status
 
+> This describes the Python Kiro bridge in `hooks/`, which the VS Code extension and Shin Azabu no longer use. See the [README](../README.md).
+
 - **Kiro IDE conversations: not supported.** The Vita cannot follow or approve a
   conversation you are having in the Kiro IDE. See [Why the IDE is not
   supported](#why-the-ide-is-not-supported).

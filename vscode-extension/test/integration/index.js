@@ -1,43 +1,28 @@
 'use strict';
-// Run in an isolated VS Code Extension Development Host with a fixture broker/index.
+// Run in a VS Code Extension Development Host of its own: scripts in test/integration/run.sh. The hub gets a home and a folder of its own.
 const assert = require('node:assert/strict');
-const vscode = require('vscode');
-const fs = require('node:fs/promises');
+const fs = require('node:fs');
 const path = require('node:path');
+const vscode = require('vscode');
 
-async function until(predicate, timeout = 45000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (await predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  throw new Error('Timed out waiting for extension lifecycle.');
+async function until(what, fn) {
+  for (const end = Date.now() + 20000; Date.now() < end;) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); }
+  throw new Error(`waited for ${what}`);
 }
 
 async function run() {
-  assert(process.env.PSV_EXTENSION_TEST_STATE_DIR, 'An isolated fixture is required');
+  const home = process.env.PSV_TEST_HOME;
+  assert(home, 'a home of its own is required');
+  process.env.HOME = home; process.env.SHINAZABU_HUB_DIR = path.join(home, 'hub');
   const extension = vscode.extensions.getExtension('psv-agent-remote.psv-agent-remote');
-  assert(extension);
   const api = await extension.activate();
+  assert.equal(api.getStatus().hub, 'disabled', 'auto start is off here');
   const commands = await vscode.commands.getCommands(true);
-  for (const command of ['start', 'stop', 'restart', 'logs', 'configure'])
-    assert(commands.includes(`psvAgentRemote.${command}`));
-  try {
-    await vscode.commands.executeCommand('psvAgentRemote.start');
-    await until(() => api.getStatus().state === 'running' && api.getStatus().bridges === 1);
-    console.log('PSVTEST: packaged extension connected a real dedicated session');
-    await vscode.commands.executeCommand('psvAgentRemote.stop');
-    assert.equal(api.getStatus().state, 'stopped');
-    await vscode.commands.executeCommand('psvAgentRemote.restart');
-    await until(() => api.getStatus().state === 'running' && api.getStatus().bridges === 1);
-    console.log('PSVTEST: disconnect/reconnect commands passed');
-  } finally {
-    await vscode.commands.executeCommand('psvAgentRemote.stop');
-  }
-  const directory = process.env.PSV_EXTENSION_TEST_STATE_DIR;
-  await until(async () => !(await fs.readdir(directory)).some((file) => /^codex-.*\.watch\.json$/.test(file)));
-  console.log('PSVTEST: last window lease cleaned up manager');
-  await fs.writeFile(path.join(directory, 'extension-test-passed'), 'passed\n');
+  for (const command of ['start', 'logs', 'configure', 'menu']) assert(commands.includes(`psvAgentRemote.${command}`));
+  await vscode.commands.executeCommand('psvAgentRemote.start');
+  await until('the hub', () => api.getStatus().hub === 'up' && api.getStatus().view);
+  assert.deepEqual(api.getStatus().sessions, []);
+  fs.writeFileSync(path.join(home, 'passed'), `${process.version}\n`);
 }
 
 module.exports = { run };

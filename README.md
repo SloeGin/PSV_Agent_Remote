@@ -6,21 +6,25 @@ and Vita exchange messages through an MQTT broker on your network.
 
 ## Agent support
 
-| Agent | Install once | What starts the connection? |
-|---|---|---|
-| **Claude Code — CLI and VS Code** | Install the Claude hooks | Claude starts the hooks and reply listener automatically for each session. No separate bridge service to launch. |
-| **Codex — VS Code (experimental)** | Install the PSV Agent Remote VSIX | The extension automatically starts and manages a background bridge service when VS Code opens. No per-session setup. |
-| **Codex — CLI (experimental)** | Configure a shared Codex App Server endpoint | Run the shared App Server and the PSV bridge manager, or let the VS Code extension manage the bridge. Start the CLI through that shared server; ordinary standalone CLI sessions cannot be attached. |
-| **Kiro — CLI (experimental)** | Install `kiro-cli` and log in | **Start** it per workspace folder from the VS Code extension's panel, or run `psv_kiro.py`. The session has no computer-side chat window: you prompt it from the Vita. Kiro IDE conversations are not supported. |
+The computer's side is the **hub**, a small background program that comes with
+[Shin Azabu](https://github.com/SloeGin/ShinAzabu) and with the VS Code extension
+here. It goes on when both are closed.
 
-**An MQTT broker must be running for every option.** Claude's one-time hook
-installation and the VS Code extension do not install or start the broker.
+| Agent | What it needs |
+|---|---|
+| **Claude Code — CLI and VS Code** | Hooks in Claude Code's settings. Shin Azabu's **Settings → Remote** shows them and writes them. |
+| **Codex** | Nothing for sessions on Codex's shared App Server and those hired in Shin Azabu. A Codex that VS Code runs with a private App Server of its own is not reached. |
 
-Claude has been tested on hardware. Codex's supported approval, question, reply
-and stop paths have passed real local backend/MQTT tests; full Codex hardware
-acceptance remains pending. Codex offers fewer approval/question variants than
-Claude. See [Codex support and limitations](docs/codex-integration.md) and
-[Kiro support](docs/kiro-integration.md).
+Kiro is no longer supported by the hub.
+
+**An MQTT broker must be running**, on any computer that the Vita and the agents'
+computer reach. Nothing here installs or starts it. Messages are described in
+Shin Azabu's `docs/remote-protocol.md`, so other devices can be remotes as well.
+
+The Python programs in `hooks/` did this work before (Claude hooks, Codex and
+Kiro bridges, voice). They are kept for now, but the extension no longer uses
+them. Do not run both: while the old hooks are installed, the hub does not
+handle the remote.
 
 ## Features
 
@@ -29,12 +33,12 @@ Claude. See [Codex support and limitations](docs/codex-integration.md) and
 - **Replies and stop.** Continue an idle session with a D-pad quick reply or a
   typed message, queue a reply while it works, or request a stop. Delivery progress appears on
   the Vita.
-- **Voice replies.** Hold ↑ then ✕ (or ✕ on **Speak**) and talk; a computer running the VS Code
-  extension transcribes it with whisper.cpp, and the text arrives as a draft you
-  check before sending. See [voice replies](vscode-extension/README.md#voice-replies).
+- **Voice replies.** Hold ↑ then ✕ (or ✕ on **Speak**) and talk; a computer running the
+  hub transcribes it with whisper.cpp, and the text arrives as a draft you
+  check before sending.
 - **Photo replies.** Hold ↓ then ✕ (or ✕ on **Photo**), take a picture of a
   sketch with the back camera, and send it with your typed or spoken words.
-  Claude, Codex and Kiro (when `kiro-cli` accepts images) receive the image.
+  Claude and Codex receive the image.
 - **Readable conversations.** View your prompt and the agent's latest answer with
   Markdown, scrolling, and horizontal panning for wide tables and code blocks.
 - **Multiple sessions.** Switch between sessions, hear a chime when one needs
@@ -46,38 +50,33 @@ Claude. See [Codex support and limitations](docs/codex-integration.md) and
 - **Battery-friendly dimming.** After the idle time set in Settings, the app
   stops drawing and lets the system dim the screen. It stays connected, still
   chimes when a session needs you, and any button or touch wakes it.
-- **VS Code panel.** The extension's side-bar panel shows the broker and Vita
-  state and every session on the broker, and starts or stops Kiro sessions.
+- **VS Code panel.** The extension's side-bar panel shows the hub, the broker,
+  the remote and this computer's sessions, and keeps the hub running.
 - **Optional TLS-PSK.** Encrypt the Vita-to-broker connection; see the
-  [encrypted setup](#encrypted-broker-tls-psk) for its computer-side requirements.
+  [encrypted setup](#encrypted-broker-tls-psk). The hub can use TLS and a login too.
 
 ## How it works
 
 ```text
-Claude Code ── hooks ─────────────────────┐
-                                         ├── MQTT broker ── PS Vita
-Codex ──┐                                │
-Kiro  ──┴── background bridge manager ───┘
-             (+ voice transcriber)
-          ↑ started by the VS Code extension, or run manually for CLI
+Claude Code ── hooks ──────┐
+                           ├── hub ── MQTT broker ── PS Vita
+Codex ── App Server ───────┘    │
+                    Shin Azabu, VS Code
 ```
-
-The VS Code extension is a local launcher, panel and status interface for the
-bridge manager, which also runs the whisper.cpp transcriber for voice replies.
-It does not replace the official Codex extension or change Claude's hooks.
 
 ## Requirements
 
 - A **PS Vita with custom firmware** and VitaShell. Guides:
   [中文](docs/vita-hacking.zh.md) · [English](docs/vita-hacking.en.md).
 - An **MQTT 3.1.1 broker**, such as Mosquitto, reachable by the computer and Vita.
-- **Python 3.11+** on the computer running the agent.
+- [Shin Azabu](https://github.com/SloeGin/ShinAzabu) on the computer running the agent, to set up the hub.
+- **Python 3.11+** only for the old programs in `hooks/`.
 - For **Claude replies**, Claude Code with `asyncRewake` hook support (tested with
   2.1.311). On older clients, omit the `psv_listen.py` hook entries.
 - Optional, for **voice replies**: whisper.cpp and a ggml model on at least one
-  computer running the VS Code extension (macOS or Linux).
+  computer running the hub (macOS or Linux).
 - **VitaSDK** to build the Vita app. Building the VSIX from source also needs
-  **Node.js 20+**, npm and Python with pip. These build tools are not needed to
+  **Node.js 22+**, npm and a checkout of Shin Azabu. These build tools are not needed to
   install an already-built VSIX.
 
 ## Setup
@@ -98,13 +97,19 @@ use the [TLS-PSK setup](#encrypted-broker-tls-psk) on shared networks.
 Example address throughout this guide: `192.168.1.20:1883`. Replace it with your
 broker's actual address.
 
-### 2. Connect your agent
+### 2. Connect your agents
 
-Choose either or both of the following integrations.
+In Shin Azabu, open **Settings → Remote**, fill in the broker, test it, and choose
+**Let the office handle the remote…**. It shows what it changes in Claude Code's
+settings first, takes out the old Python hooks if they are there, and can put them
+back. Restart running Claude sessions once. Voice is on the same page.
 
-#### Claude Code: one-time hook installation
+If the old login service is installed, remove it afterwards with
+`hooks/.venv/bin/python tools/service.py uninstall`.
 
-From the repository:
+The [VS Code extension](vscode-extension/README.md) is optional.
+
+#### Without Shin Azabu: the old Claude hooks
 
 ```bash
 cd hooks
@@ -120,73 +125,8 @@ broker_host = "192.168.1.20"
 broker_port = 1883
 ```
 
-**Install once per computer/user account, not once per session.** The installer
-backs up and updates `~/.claude/settings.json` for both Claude CLI and its VS Code
-extension. Restart existing Claude sessions once after installation. After that,
-Claude starts the hooks and reply listener automatically, including after a
-computer restart; there is no separate Claude bridge service to launch manually.
-
-The installer also allows Claude to read `~/.cache/psv-agent-remote/photos/`,
-where photos sent from the Vita are saved, so it can open them without a
-permission prompt. Rerun it after updating to get this rule.
-
-Keep the checkout in place: installed hooks reference its Python and scripts.
-Rerun the installer if you move the checkout or update hook definitions. Remove
-hooks with `.venv/bin/python install.py --uninstall` from `hooks/`.
-
-#### Codex in VS Code: install the extension
-
-Build the VSIX once from the repository:
-
-```bash
-cd vscode-extension
-npm ci
-npm run package
-```
-
-1. In VS Code, run **Extensions: Install from VSIX…** and select
-   `vscode-extension/dist/psv-agent-remote-0.1.1.vsix`.
-2. Run **PSV Agent Remote: Configure** and set **Broker Host** to your broker's
-   address. Alternatively, reuse the configuration file shown above.
-3. Open Codex and use it normally. The **PSV Agent Remote** panel in the Activity
-   Bar shows the connection and sessions; the **PSV** status item shows the
-   bridge service state and managed session count; click it for connection
-   controls or logs.
-
-The VSIX bundles the bridge and Python dependencies: no checkout or pip setup is
-needed on the machine installing it. Python 3.11+ must still be available. If it
-is not found, set **PSV Agent Remote: Python Path**.
-
-**The extension starts the Codex bridge service automatically.** Several VS Code
-windows share one service; closing the last window stops an extension-owned
-service after a short delay. After rebooting, reopening VS Code starts it again.
-You do not need to run `psv_codex.py watch` yourself for normal VS Code use.
-
-This integration supports macOS and Linux, including Remote SSH hosts (install
-the extension on the host as well). It uses a version-dependent frontend
-interface; compatible versions, settings, voice setup and details are in the
-[extension guide](vscode-extension/README.md).
-
-#### Codex CLI: shared runtime required
-
-CLI use requires **two running services**: a shared **Codex App Server** and the
-**PSV bridge manager**. Connect the CLI to that App Server, then configure its
-socket once in the VS Code extension's **App Server Sockets** setting. The
-extension can then discover its sessions automatically.
-
-To use the CLI without VS Code, run the bridge manager yourself, or install it as
-a login service with `tools/service.py` (macOS and Linux). See the
-[standalone manager](docs/codex-integration.md#persistent-manager-no-per-session-setup)
-and [shared CLI setup](docs/codex-integration.md#cli-existing-shared-app-server-runtime)
-for the commands. A normally started CLI cannot be attached by starting another server afterward;
-launch the CLI through the shared server instead.
-
-#### Kiro CLI (experimental)
-
-Install `kiro-cli` and run `kiro-cli login`. Then, in the VS Code extension's
-panel, **Start** a Kiro session under **Kiro in this window**; it appears on the
-Vita, where you prompt it and answer its approvals. Without VS Code, run
-`hooks/psv_kiro.py` yourself. See [Kiro support](docs/kiro-integration.md).
+Restart running Claude sessions once. Keep the checkout in place: the installed
+hooks refer to it. Remove them with `.venv/bin/python install.py --uninstall`.
 
 ### 3. Install and connect the Vita app
 
@@ -255,8 +195,8 @@ the photo joins that reply. **Remove photo** drops it and keeps the words. The
 **Photo** row appears only for sessions that can take images.
 
 Photos travel over MQTT like replies: they are encrypted only when the broker
-uses [TLS-PSK](#encrypted-broker-tls-psk). The computer saves each photo it
-delivers in `~/.cache/psv-agent-remote/photos/` and deletes saved photos after
+uses [TLS-PSK](#encrypted-broker-tls-psk). The hub saves each photo it
+delivers in `~/.local/share/shinazabu-hub/photos/` and deletes saved photos after
 24 hours. Claude receives the file's path and opens it with its Read tool.
 
 Front touch can be disabled in Settings, where you also set how long the app
@@ -269,7 +209,7 @@ palette. Conversations and capability popups use the corresponding Agent palette
 
 On a network you share with others, use TLS with a pre-shared key between the Vita and the broker. An encrypted broker never falls back to plaintext. While one is selected, the Vita never switches to a plaintext broker on its own.
 
-The computer-side Python bridges use plain MQTT. For this setup, run the bridge and broker on the same computer and connect the bridge to `127.0.0.1`; only the Vita uses the network-facing TLS listener.
+The hub can use TLS to the broker as well (Settings → Remote in Shin Azabu). The old Python bridges use plain MQTT; with those, run the bridge and broker on the same computer and connect the bridge to `127.0.0.1`; only the Vita uses the network-facing TLS listener.
 
 1. **Generate a key** on any machine you own:
 
@@ -320,22 +260,21 @@ prompting; use it only with a dedicated test session and test broker.
 hooks/.venv/bin/python -m pip install pytest
 hooks/.venv/bin/python -m pytest -q hooks/tests
 make -C vita/tests
-cd vscode-extension && npm ci && npm test
+cd vscode-extension && npm ci && npm run prepare-hub -- <ShinAzabu checkout> && npm test
 ```
 
 | Path | Contents |
 |---|---|
-| `hooks/` | Claude hooks/installer, shared Python code, Codex and Kiro bridges, the bridge manager, the voice transcriber and tests |
-| `vscode-extension/` | Launcher, panel and status extension, voice model download and VSIX packaging |
+| `hooks/` | The old Python programs: Claude hooks and installer, Codex and Kiro bridges, voice, and their tests |
+| `vscode-extension/` | The VS Code panel, which brings the hub along |
 | `vita/` | Vita C app, host tests, fonts, icons and LiveArea artwork |
 | `tools/` | Broker, pairing, test-client and asset-generation tools |
 | `docs/` | Setup guides, Codex and Kiro technical notes and HTML mockups |
 
 Local probes, runtime captures, build outputs, generated keys and user
 configuration do not belong in Git. The repository's ignore rules cover common
-cases; inspect `git status` before publishing. VSIX packaging copies production
-Python files and pinned dependency wheels, excluding local configuration and
-research artifacts.
+cases; inspect `git status` before publishing. VSIX packaging copies the
+hub of one Shin Azabu commit, named in `runtime/hub/FROM`.
 
 ## License
 

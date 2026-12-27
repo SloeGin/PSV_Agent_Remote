@@ -9,9 +9,5 @@
 !src/
 !src/*.js
 !runtime/
-!runtime/*.py
-!runtime/psv_remote/
-!runtime/psv_remote/**/
-!runtime/psv_remote/**/*.py
-!runtime/vendor/
-!runtime/vendor/*.whl
+!runtime/hub/
+!runtime/hub/**

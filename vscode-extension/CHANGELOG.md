@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- The background program is now the hub shared with Shin Azabu, not the Python bridge manager. No Python needed.
+- The broker, the remote and voice are set in Shin Azabu (Settings → Remote); their settings here are gone.
+- Codex sessions are reached through App Servers only, no longer through VS Code's internal interface.
+- Kiro sessions are gone from the panel.
+
 ## 0.1.1
 
 - Discover local read-only Codex sessions and retry the default App Server socket.

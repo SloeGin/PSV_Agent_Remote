@@ -2,79 +2,106 @@
   "name": "psv-agent-remote",
   "displayName": "PSV Agent Remote",
   "icon": "media/icon.png",
-  "description": "Connect local Codex sessions to your PlayStation Vita remote.",
-  "version": "0.1.1",
+  "description": "Shows your remote control and the coding agents it reaches, and keeps their background hub running.",
+  "version": "0.2.0",
   "publisher": "psv-agent-remote",
   "license": "MIT",
-  "engines": { "vscode": "^1.96.0" },
-  "categories": ["Other"],
-  "extensionKind": ["workspace"],
-  "activationEvents": ["onStartupFinished"],
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./src/extension.js",
   "capabilities": {
-    "untrustedWorkspaces": { "supported": false },
-    "virtualWorkspaces": { "supported": false }
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "prepare-runtime": "python3 scripts/prepare_runtime.py",
-    "package": "npm run prepare-runtime && vsce package --no-dependencies --allow-missing-repository --out dist/psv-agent-remote-0.1.1.vsix"
+    "prepare-hub": "node scripts/prepare_hub.mjs",
+    "package": "node -e \"require('fs').accessSync('runtime/hub/FROM')\" && vsce package --no-dependencies --allow-missing-repository --out dist/psv-agent-remote-0.2.0.vsix"
   },
-  "devDependencies": { "@vscode/vsce": "^3.6.2" },
+  "devDependencies": {
+    "@vscode/vsce": "^3.6.2"
+  },
   "contributes": {
     "viewsContainers": {
-      "activitybar": [{ "id": "psvAgentRemote", "title": "PSV Agent Remote", "icon": "media/panel.svg" }]
+      "activitybar": [
+        {
+          "id": "psvAgentRemote",
+          "title": "PSV Agent Remote",
+          "icon": "media/panel.svg"
+        }
+      ]
     },
     "views": {
-      "psvAgentRemote": [{ "id": "psvAgentRemote.panel", "name": "PSV Agent Remote" }]
+      "psvAgentRemote": [
+        {
+          "id": "psvAgentRemote.panel",
+          "name": "PSV Agent Remote"
+        }
+      ]
     },
     "menus": {
       "view/title": [
-        { "command": "psvAgentRemote.restart", "when": "view == psvAgentRemote.panel", "group": "navigation" },
-        { "command": "psvAgentRemote.configure", "when": "view == psvAgentRemote.panel", "group": "navigation" },
-        { "command": "psvAgentRemote.logs", "when": "view == psvAgentRemote.panel", "group": "navigation" }
-      ],
-      "view/item/context": [
-        { "command": "psvAgentRemote.kiroStart", "when": "view == psvAgentRemote.panel && viewItem == kiroStopped", "group": "inline" },
-        { "command": "psvAgentRemote.kiroStop", "when": "view == psvAgentRemote.panel && viewItem == kiroRunning", "group": "inline" },
-        { "command": "psvAgentRemote.restore", "when": "view == psvAgentRemote.panel && viewItem == removedCodex", "group": "inline" }
-      ],
-      "commandPalette": [
-        { "command": "psvAgentRemote.kiroStart", "when": "false" },
-        { "command": "psvAgentRemote.kiroStop", "when": "false" },
-        { "command": "psvAgentRemote.restore", "when": "false" }
+        {
+          "command": "psvAgentRemote.start",
+          "when": "view == psvAgentRemote.panel",
+          "group": "navigation"
+        },
+        {
+          "command": "psvAgentRemote.configure",
+          "when": "view == psvAgentRemote.panel",
+          "group": "navigation"
+        },
+        {
+          "command": "psvAgentRemote.logs",
+          "when": "view == psvAgentRemote.panel",
+          "group": "navigation"
+        }
       ]
     },
     "commands": [
-      { "command": "psvAgentRemote.start", "title": "PSV Agent Remote: Connect" },
-      { "command": "psvAgentRemote.stop", "title": "PSV Agent Remote: Disconnect This Window" },
-      { "command": "psvAgentRemote.restart", "title": "PSV Agent Remote: Reconnect", "icon": "$(refresh)" },
-      { "command": "psvAgentRemote.logs", "title": "PSV Agent Remote: Show Logs", "icon": "$(output)" },
-      { "command": "psvAgentRemote.configure", "title": "PSV Agent Remote: Configure", "icon": "$(gear)" },
-      { "command": "psvAgentRemote.menu", "title": "PSV Agent Remote: Connection Menu" },
-      { "command": "psvAgentRemote.kiroStart", "title": "PSV Agent Remote: Start Kiro Session", "icon": "$(play)" },
-      { "command": "psvAgentRemote.kiroStop", "title": "PSV Agent Remote: Stop Kiro Session", "icon": "$(debug-stop)" },
-      { "command": "psvAgentRemote.restore", "title": "PSV Agent Remote: Show on Vita", "icon": "$(eye)" },
-      { "command": "psvAgentRemote.downloadVoiceModel", "title": "PSV Agent Remote: Download Voice Model" }
+      {
+        "command": "psvAgentRemote.start",
+        "title": "PSV Agent Remote: Connect",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "psvAgentRemote.logs",
+        "title": "PSV Agent Remote: Show Logs",
+        "icon": "$(output)"
+      },
+      {
+        "command": "psvAgentRemote.configure",
+        "title": "PSV Agent Remote: Configure",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "psvAgentRemote.menu",
+        "title": "PSV Agent Remote: Menu"
+      }
     ],
     "configuration": {
       "title": "PSV Agent Remote",
       "properties": {
-        "psvAgentRemote.autoStart": { "type": "boolean", "default": true, "scope": "application", "description": "Connect Codex sessions automatically when VS Code starts. In a Remote SSH window this runs on the remote host, next to Codex." },
-        "psvAgentRemote.pythonPath": { "type": "string", "default": "", "scope": "machine", "description": "Python 3.11+ executable path on the machine running the workspace. Empty searches standard installations. No pip install is needed." },
-        "psvAgentRemote.experimentalIpc": { "type": "boolean", "default": true, "scope": "application", "description": "Discover VS Code Codex sessions through the version-dependent frontend IPC interface." },
-        "psvAgentRemote.brokerHost": { "type": "string", "default": "", "scope": "machine", "description": "MQTT broker address, as reached from the machine running the workspace (set it per Remote SSH host). Empty uses that machine's PSV Agent Remote configuration." },
-        "psvAgentRemote.brokerPort": { "type": "number", "default": 1883, "minimum": 1, "maximum": 65535, "scope": "machine", "description": "MQTT broker port, used when brokerHost is set." },
-        "psvAgentRemote.hostId": { "type": "string", "default": "", "scope": "machine", "description": "Stable host identity. Empty uses the hostname of the machine running the workspace." },
-        "psvAgentRemote.ipcSocket": { "type": "string", "default": "", "scope": "machine", "description": "Optional Codex frontend Unix socket path." },
-        "psvAgentRemote.stateDatabase": { "type": "string", "default": "", "scope": "machine", "description": "Optional read-only Codex thread index path." },
-        "psvAgentRemote.appServerSockets": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [], "scope": "machine", "description": "Existing shared CLI App Server Unix socket paths. Configure once per runtime, not per session." },
-        "psvAgentRemote.maxSessions": { "type": "number", "default": 16, "minimum": 1, "maximum": 16, "scope": "application", "description": "Maximum number of managed Codex sessions." },
-        "psvAgentRemote.voice.enabled": { "type": "boolean", "default": true, "scope": "application", "description": "Transcribe voice replies from the Vita on this machine with whisper.cpp (when it is installed). Machines on the same broker pick one transcriber automatically." },
-        "psvAgentRemote.voice.whisperPath": { "type": "string", "default": "", "scope": "machine", "description": "Path to whisper-cli. Empty searches PATH and the Homebrew locations." },
-        "psvAgentRemote.voice.model": { "type": "string", "default": "", "scope": "machine", "description": "whisper.cpp ggml model file. Empty uses the model fetched by PSV Agent Remote: Download Voice Model." },
-        "psvAgentRemote.voice.language": { "type": "string", "default": "auto", "scope": "machine", "description": "Spoken language passed to whisper. auto detects it per recording and keeps Chinese mixed with English as spoken; a fixed language such as zh turns other languages into it." },
-        "psvAgentRemote.voice.prompt": { "type": "string", "default": "", "scope": "machine", "description": "Initial prompt for whisper. Empty uses a built-in prompt for Simplified Chinese mixed with English." }
+        "psvAgentRemote.autoStart": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "Start the background hub when VS Code opens, unless you stopped it by hand. The broker, the remote and voice are set in Shin Azabu: **Settings → Remote**. Codex sessions are found by themselves."
+        }
       }
     }
   }
