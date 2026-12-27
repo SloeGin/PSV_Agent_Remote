@@ -6,7 +6,6 @@
 #include <psp2/kernel/rng.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/power.h>
-#include <psp2/rtc.h>
 #include <psp2/system_param.h>
 #include <psp2/touch.h>
 #include <stdio.h>
@@ -21,9 +20,12 @@
 #include "input.h"
 #include "model.h"
 #include "net.h"
+#include "pairing.h"
+#include "pairs.h"
 #include "photo.h"
 #include "protocol.h"
 #include "screen.h"
+#include "seal.h"
 #include "mic.h"
 #include "sessionlist.h"
 #include "settings.h"
@@ -42,14 +44,6 @@
 #define RESPONSE_BYTES 8192
 
 static uint64_t now_ms(void) { return sceKernelGetProcessTimeWide() / 1000; }
-
-/* Unix time from the Vita's clock (UTC ticks in µs since 0001-01-01); 0 if unavailable. */
-static int64_t wall_s(void) {
-    SceRtcTick tick;
-    if (sceRtcGetCurrentTick(&tick) < 0) return 0;
-    int64_t s = (int64_t)(tick.tick / 1000000) - 62135596800LL;
-    return s > 0 ? s : 0;
-}
 
 /* Delete a session's retained status and turn from the broker. */
 static void clear_session(const char *sid) {
@@ -146,6 +140,7 @@ static bool poll_ime(char *out, size_t cap, bool *entered) {
 typedef struct {
     Model model;
     AppConfig cfg;
+    Pairs pairs;
     SettingsState settings;
     SessionList list;
     UiView view;
@@ -160,6 +155,7 @@ typedef struct {
     bool wake_touch; /* the finger that woke the screen must not also press what it lands on */
     unsigned tables_rev; /* ui_turn_rev() the table focus and pans belong to */
     PowerWatch power;    /* plug in → desk mode, unplug → sofa mode */
+    bool pairing;         /* the pairing screen covers everything */
     char broker_last[64]; /* broker_key() the sessions on screen came from */
     int reply_drag_acc;  /* sideways drag not yet turned into a reply-button step */
     struct {             /* a voice reply being recorded while ✕ is held */
@@ -236,10 +232,16 @@ static void voice_drain(App *app) {
     }
 }
 
+/* A paired computer writes down what is said to its own sessions; otherwise any computer at the broker does. */
+static bool can_transcribe(const App *app, const Session *s) {
+    return app->pairs.n ? session_capability(s, CAP_VOICE) == CAP_SUPPORTED : model_transcribers(&app->model) > 0;
+}
+
 static void voice_start(App *app, Session *s, const char *vid, uint64_t now) {
-    if (model_transcribers(&app->model) == 0) {
+    if (!can_transcribe(app, s)) {
         reply_voice_stop(&s->reply, false, now);
-        show_toast(app, "No computer can transcribe; see the VS Code extension", now);
+        show_toast(app, app->pairs.n ? "Voice needs whisper-cli on this session's computer"
+                                     : "No computer can transcribe; see the VS Code extension", now);
         return;
     }
     if (!mic_start()) {
@@ -248,6 +250,7 @@ static void voice_start(App *app, Session *s, const char *vid, uint64_t now) {
         return;
     }
     audio_hold(true); /* a notification sound would end up in the recording */
+    if (app->pairs.n) net_publish(TOPIC_VOICE_FOR, s->sid, strlen(s->sid), 0, 0);
     app->rec.on = true;
     snprintf(app->rec.sid, sizeof app->rec.sid, "%s", s->sid);
     snprintf(app->rec.vid, sizeof app->rec.vid, "%s", vid);
@@ -375,7 +378,7 @@ static void run_reply_act(App *app, Session *s, const ReplyAct *a, uint64_t now)
 
 static void handle_messages(App *app, uint64_t now) {
     InMsg msg;
-    app->model.wall_s = wall_s();
+    app->model.wall_s = net_time();
     while (net_pop(&msg)) {
         char sid[64], rid[24], host[64];
         unsigned ev = 0;
@@ -539,7 +542,8 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
     Model *m = &app->model;
     if (a->settings) {
         app->settings.open = true;
-        app->settings.cursor = app->cfg.active;
+        app->settings.cursor = app->pairs.n ? app->pairs.active
+                               : settings_row_index(&app->cfg, &app->pairs, ROW_BROKER) + app->cfg.active;
         return;
     }
     if (a->sessions) {
@@ -627,7 +631,7 @@ static void handle_main_actions(App *app, const Actions *a, uint64_t now) {
 /* The D-pad gives quick actions on the session screen, but moves the highlight
  * in an open reply drawer, a pending decision, the session list, settings and dialogs. */
 static bool dpad_quick(App *app) {
-    if (app->ime != IME_NONE || app->list.open || app->settings.open || app->cam.state != CAM_CLOSED) return false;
+    if (app->ime != IME_NONE || app->list.open || app->settings.open || app->pairing || app->cam.state != CAM_CLOSED) return false;
     Session *s = model_current(&app->model);
     if (!s) return true;
     if (s->n_reqs) return false;
@@ -660,6 +664,95 @@ static void handle_list_actions(App *app, const Actions *in, uint64_t now) {
     if (list_handle(&app->list, &app->model, a, now, sid) == LIST_REMOVED) clear_session(sid);
 }
 
+/* ---------- pairing ---------- */
+
+static void open_pairing(App *app, uint64_t now) {
+    SceChar8 who[SCE_SYSTEM_PARAM_USERNAME_MAXSIZE] = {0};
+    char name[64] = "PS Vita";
+    if (sceAppUtilSystemParamGetString(SCE_SYSTEM_PARAM_ID_USERNAME, who, sizeof who) >= 0 && who[0]) {
+        char s[96];
+        snprintf(s, sizeof s, "PS Vita (%.40s)", (const char *)who);
+        utf8_copy(name, sizeof name, s, strlen(s));
+    }
+    bool camera = camera_start();
+    app->pairing = pairing_open(app->pairs.far, name, camera);
+    if (!app->pairing) {
+        camera_stop();
+        show_toast(app, "Can't start pairing", now);
+    }
+}
+
+static void close_pairing(App *app) {
+    pairing_close();
+    camera_stop();
+    app->pairing = false;
+}
+
+/* Adds the computer that is held out to us, and uses it. False: it could not be written down. */
+static bool keep_pair(App *app) {
+    static Pair p; /* large */
+    static Pairs next;
+    bool ok = pairing_offer(&p);
+    next = app->pairs;
+    ok = ok && pairs_add(&next, &p);
+    int i = ok ? pairs_find(&next, p.pid) : -1;
+    if (i >= 0) next.active = i;
+    ok = ok && pairs_save(&next, PAIRS_PATH);
+    if (ok) {
+        app->pairs = next;
+        net_set_pairs(&app->pairs);
+    }
+    seal_wipe(&p, sizeof p);
+    seal_wipe(&next, sizeof next);
+    return ok;
+}
+
+static void handle_pairing_actions(App *app, const Actions *a, uint64_t now) {
+    PairStep step = pairing_view().step;
+    if (a->back) close_pairing(app);
+    else if (a->square) pairing_digits();
+    else if (a->confirm && step == PAIR_SURE) {
+        if (keep_pair(app)) pairing_sure();
+        else {
+            close_pairing(app);
+            show_toast(app, "Couldn't save it on the memory card", now);
+        }
+    } else if (a->confirm && step == PAIR_FAILED) {
+        close_pairing(app);
+        open_pairing(app, now);
+    }
+}
+
+/* Every frame of the pairing screen. */
+static void pump_pairing(App *app, uint64_t now) {
+    PairStep step = pairing_view().step;
+    const uint32_t *pic = camera_frame();
+    if (step == PAIR_SCAN && pic) pairing_picture(pic);
+    if (step != PAIR_SCAN && step != PAIR_JOIN) camera_stop();
+    if (step == PAIR_KEEP) pairing_kept(keep_pair(app));
+    wake(app, now);
+}
+
+/* What the computers have said about the pairings. */
+static void take_net_news(App *app, uint64_t now) {
+    static NetNews n; /* large */
+    if (!net_news(&n)) return;
+    int i = pairs_find(&app->pairs, n.pid);
+    if (i < 0) return;
+    if (n.removed) {
+        char s[96], name[64];
+        utf8_copy(name, sizeof name, app->pairs.p[i].name, 41);
+        snprintf(s, sizeof s, "%s has removed this remote", name);
+        pairs_remove(&app->pairs, i);
+        show_toast(app, s, now);
+    } else {
+        app->pairs.p[i].ahead = n.ahead;
+        if (n.moved) app->pairs.p[i].b = n.b;
+    }
+    pairs_save(&app->pairs, PAIRS_PATH);
+    if (n.removed || n.moved) net_set_pairs(&app->pairs);
+}
+
 /* Returns true when the user chose "Exit Agent Remote". */
 static bool handle_settings_actions(App *app, const Actions *in, uint64_t now) {
     Actions tap = *in, *a = &tap;
@@ -668,7 +761,7 @@ static bool handle_settings_actions(App *app, const Actions *in, uint64_t now) {
         if (h.kind == HIT_SETTING) app->settings.cursor = h.index, a->confirm = true;
     }
     if (a->toggle_mode) toggle_mode(app, now, false);
-    SettingsResult res = settings_handle(&app->settings, &app->cfg, a, now);
+    SettingsResult res = settings_handle(&app->settings, &app->cfg, &app->pairs, a, now);
     if (res == SET_EXIT) return true;
     if (app->settings.want_ime) {
         app->settings.want_ime = false;
@@ -678,6 +771,11 @@ static bool handle_settings_actions(App *app, const Actions *in, uint64_t now) {
         config_save(&app->cfg, CONFIG_PATH);
         net_set_brokers(&app->cfg);
     }
+    if (res == SET_PAIRS) {
+        if (!pairs_save(&app->pairs, PAIRS_PATH)) show_toast(app, "Couldn't save it on the memory card", now);
+        net_set_pairs(&app->pairs);
+    }
+    if (res == SET_PAIR) open_pairing(app, now);
     return false;
 }
 
@@ -749,7 +847,8 @@ int main(void) {
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
-    net_start(&app.cfg, app.cfg.mode);
+    pairs_load(&app.pairs, PAIRS_PATH);
+    net_start(&app.cfg, app.cfg.mode, &app.pairs);
 
     InputState input;
     input_init(&input);
@@ -793,7 +892,9 @@ int main(void) {
                 if (was_dimmed && frame.front_down) app.wake_touch = true;
                 wake(&app, now);
             }
-            if (app.cam.state != CAM_CLOSED) {
+            if (app.pairing) {
+                if (active) handle_pairing_actions(&app, &a, now); /* so does the pairing screen */
+            } else if (app.cam.state != CAM_CLOSED) {
                 if (active) handle_camera_actions(&app, &a, now); /* the camera screen takes every key */
             } else if (!was_dimmed) {
                 if (app.list.open) handle_list_actions(&app, &a, now);
@@ -807,16 +908,27 @@ int main(void) {
         update_tables(&app, app.ime == IME_NONE && !app.view.dimmed ? &a : &none);
         /* Sessions belong to a broker: switching (in Settings or by failover) drops them
          * before any message from the new one is read. */
+        if (app.pairing) pump_pairing(&app, now);
+        take_net_news(&app, now);
         int linked = net_connected_index();
-        const Broker *broker = linked >= 0 && linked < app.cfg.n_brokers ? &app.cfg.brokers[linked]
-                               : app.cfg.n_brokers ? &app.cfg.brokers[app.cfg.active] : NULL;
-        if (broker_switched(app.broker_last, broker)) {
+        bool switched;
+        if (app.pairs.n) {
+            const Target *b = &app.pairs.p[app.pairs.active].b;
+            char key[64];
+            snprintf(key, sizeof key, "paired:%.40s:%d", b->host[0], b->port);
+            switched = source_switched(app.broker_last, key);
+        } else {
+            const Broker *broker = linked >= 0 && linked < app.cfg.n_brokers ? &app.cfg.brokers[linked]
+                                   : app.cfg.n_brokers ? &app.cfg.brokers[app.cfg.active] : NULL;
+            switched = broker_switched(app.broker_last, broker);
+        }
+        if (switched) {
             voice_finish(&app, false, now);
             if (app.cam.state != CAM_CLOSED) close_camera(&app);
             model_clear(&app.model);
             app.list.cursor = 0;
             app.list.confirming = false;
-            show_toast(&app, "Switched broker · sessions cleared", now);
+            if (!app.pairing) show_toast(&app, "Switched broker · sessions cleared", now);
         }
         handle_messages(&app, now);
         model_tick(&app.model, now);
@@ -826,6 +938,7 @@ int main(void) {
             bool away = s->n_reqs > 0 || !(model_reply_idle(s) || model_reply_working(s));
             if (reply_sync(&s->reply, away, now) && app.rec.on && !strcmp(app.rec.sid, s->sid))
                 voice_finish(&app, true, now); /* the sheet would hide the listening bar */
+            if (s->reply.status == RS_SENDING && app.pairs.n && net_session_waits(s->sid)) s->reply.status_ms = now; /* its computer sleeps: it gets it later */
             ReplyAct t = reply_tick(&s->reply, now);
             if (t.kind == RA_WITHDRAW) publish_reply(s->sid, &t);
             if (reply_voice_timed_out(&s->reply, now)) show_toast(&app, "Transcription timed out", now);
@@ -845,10 +958,10 @@ int main(void) {
         update_scrolls(&app, now);
         voice_pump(&app, &a, now);
         update_quick_hint(&app, &a);
-        app.view.voice_ok = model_transcribers(&app.model) > 0;
+        app.view.voice_ok = can_transcribe(&app, model_current(&app.model));
 
         int connected = net_connected_index();
-        if (connected >= 0 && connected != app.cfg.active) {
+        if (!app.pairs.n && connected >= 0 && connected < app.cfg.n_brokers && connected != app.cfg.active) {
             app.cfg.active = connected;
             config_save(&app.cfg, CONFIG_PATH);
         }
@@ -870,7 +983,10 @@ int main(void) {
                                                    : "Unplugged · sofa mode, approvals come to this Vita", now);
             }
         }
-        app.view.net_err = app.view.net == NET_UP ? NETERR_NONE : net_broker_error(app.cfg.active);
+        app.view.net_err = app.view.net == NET_UP ? NETERR_NONE : net_broker_error(app.pairs.n ? app.pairs.active : app.cfg.active);
+        app.view.paired = app.pairs.n > 0;
+        static NetLink link;
+        app.view.busy_by = app.pairs.n && net_link(app.pairs.p[app.pairs.active].pid, &link) && link.state == LINK_BUSY ? link.by : NULL;
 
         if (screen_step(&screen, app.view.dimmed, app.ime != IME_NONE)) {
             /* vita2d_start_drawing resets the vertex pool and overwrites last frame's
@@ -878,8 +994,11 @@ int main(void) {
             vita2d_wait_rendering_done();
             vita2d_start_drawing();
             vita2d_clear_screen();
-            if (app.list.open) ui_draw_sessions(&app.model, &app.list, &app.view, now);
-            else if (app.settings.open) ui_draw_settings(&app.model, &app.cfg, &app.settings, connected, &app.view, now);
+            if (app.pairing) {
+                PairView pv = pairing_view();
+                ui_draw_pairing(&pv, camera_frame(), &app.view, now);
+            } else if (app.list.open) ui_draw_sessions(&app.model, &app.list, &app.view, now);
+            else if (app.settings.open) ui_draw_settings(&app.model, &app.cfg, &app.pairs, &app.settings, connected, &app.view, now);
             else ui_draw(&app.model, &app.view, now);
             vita2d_end_drawing();
             vita2d_common_dialog_update();
@@ -890,6 +1009,7 @@ int main(void) {
         if (quit) break;
     }
 
+    pairing_stop();
     net_stop();
     vita2d_wait_rendering_done();
     ui_fini();

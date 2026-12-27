@@ -19,7 +19,7 @@ npm run package
 ```
 
 In VS Code run **Extensions: Install from VSIX…** and choose
-`dist/psv-agent-remote-0.2.0.vsix`. For a Remote SSH window, also install it on
+`dist/psv-agent-remote-0.3.0.vsix`. For a Remote SSH window, also install it on
 that host.
 
 ## Set up

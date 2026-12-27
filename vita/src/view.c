@@ -64,7 +64,11 @@ bool broker_switched(char last[64], const Broker *b) {
     if (!b) return false;
     char key[64];
     broker_key(b, key);
+    return source_switched(last, key);
+}
+
+bool source_switched(char last[64], const char *key) {
     bool switched = last[0] && strcmp(last, key);
-    memcpy(last, key, 64);
+    snprintf(last, 64, "%s", key);
     return switched;
 }

@@ -40,3 +40,8 @@ psk.txt
 /vscode-extension/node_modules/
 /vscode-extension/runtime/
 /vscode-extension/dist/
+
+# mbed TLS for the Vita app's tests on this computer (vita/tests/mbedtls.sh)
+/vita/tests/build/
+
+/vita/tests/remote_host

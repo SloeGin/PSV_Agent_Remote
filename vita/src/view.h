@@ -53,3 +53,5 @@ PowerChange power_watch(PowerWatch *w, bool online);
  * b). The first broker, a reconnect to the same one, or no broker (NULL) is not
  * a switch. */
 bool broker_switched(char last[64], const Broker *b);
+/* The same by a name of the source; paired computers have no Broker. */
+bool source_switched(char last[64], const char *key);

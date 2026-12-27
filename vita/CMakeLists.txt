@@ -13,7 +13,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "Agent Remote")
 set(VITA_TITLEID  "CLDR00001")
-set(VITA_VERSION  "01.00")
+set(VITA_VERSION  "02.00")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -O2")
@@ -22,6 +22,7 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -O2")
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--defsym,__sce_headroom=0x4000")
 
 file(GLOB MQTT_PACKET_SRCS third_party/MQTTPacket/*.c)
+file(GLOB QUIRC_SRCS third_party/quirc/*.c)
 
 add_executable(${PROJECT_NAME}
   src/main.c
@@ -47,15 +48,28 @@ add_executable(${PROJECT_NAME}
   src/mic.c
   src/mqtt_client.c
   src/net.c
+  src/plat.c
+  src/seal.c
+  src/line.c
+  src/target.c
+  src/pairs.c
+  src/links.c
+  src/tlscheck.c
+  src/handshake.c
+  src/scan.c
+  src/pairing.c
   src/audio.c
   src/ui.c
   src/gfx.c
   third_party/cJSON/cJSON.c
+  ${QUIRC_SRCS}
   ${MQTT_PACKET_SRCS}
 )
 
-target_include_directories(${PROJECT_NAME} PRIVATE src third_party/cJSON third_party/MQTTPacket)
+target_include_directories(${PROJECT_NAME} PRIVATE src third_party/cJSON third_party/MQTTPacket third_party/quirc)
 set_source_files_properties(third_party/cJSON/cJSON.c ${MQTT_PACKET_SRCS} PROPERTIES COMPILE_FLAGS -w)
+# The Vita has fast floats and slow doubles.
+set_source_files_properties(${QUIRC_SRCS} PROPERTIES COMPILE_FLAGS "-w -DQUIRC_FLOAT_TYPE=float -DQUIRC_USE_TGMATH")
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE MQTT_TLS)
 

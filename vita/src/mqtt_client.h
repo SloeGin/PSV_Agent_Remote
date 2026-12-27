@@ -13,7 +13,12 @@ typedef struct MqttClient MqttClient;
 
 struct Psk;
 
-typedef enum { MQTT_ERR_NONE, MQTT_ERR_UNREACHABLE, MQTT_ERR_KEY, MQTT_ERR_TLS } MqttError;
+typedef enum {
+    MQTT_ERR_NONE, MQTT_ERR_UNREACHABLE, MQTT_ERR_KEY, MQTT_ERR_TLS,
+    MQTT_ERR_LOGIN, /* user or password */
+    MQTT_ERR_CERT,  /* another authority, name or key than the one we were given */
+    MQTT_ERR_DATES  /* the certificate is over, or not valid yet */
+} MqttError;
 
 /* host must be an IPv4 literal. */
 MqttClient *mqtt_create(const char *host, int port, const char *client_id);
@@ -22,6 +27,11 @@ MqttClient *mqtt_create(const char *host, int port, const char *client_id);
  * copied into the client and wiped on destroy. NULL psk = mqtt_create. NULL
  * when TLS is not compiled in (host builds). */
 MqttClient *mqtt_create_tls(const char *host, int port, const char *client_id, const struct Psk *psk);
+
+/* A paired computer's broker at its host-th address: a name or an IPv4, with its login, and with
+ * TLS when it says so, never less. now: the time a certificate's dates are held against. */
+struct Target;
+MqttClient *mqtt_create_for(const struct Target *t, int host, const char *client_id, int64_t now);
 
 /* Why the last mqtt_connect failed. */
 MqttError mqtt_last_error(const MqttClient *c);

@@ -89,7 +89,7 @@ bool protocol_parse_status(const char *json, size_t len, StatusMsg *out) {
     } else if (agent) ok = false;
     const cJSON *caps = cJSON_GetObjectItemCaseSensitive(root, "capabilities");
     out->capabilities_present = caps != NULL;
-    static const char *const keys[CAP_COUNT] = {"approval", "questions", "reply", "stop", "photo"};
+    static const char *const keys[CAP_COUNT] = {"approval", "questions", "reply", "stop", "photo", "voice"};
     for (int i = 0; i < CAP_COUNT; i++) {
         const cJSON *cap = cJSON_GetObjectItemCaseSensitive(caps, keys[i]);
         out->capabilities[i] = cJSON_IsTrue(cap) ? CAP_SUPPORTED :

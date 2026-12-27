@@ -269,8 +269,9 @@ const char *agent_name(AgentKind agent) {
 Capability session_capability(const Session *s, CapabilityKind kind) {
     if (!s || (unsigned)kind >= CAP_COUNT) return CAP_UNKNOWN;
     /* Older Claude hooks send no capabilities, and they do everything but photos:
-     * a photo sent to them would be dropped, so it needs an explicit true. */
-    if (!s->capabilities_present && s->agent == AGENT_CLAUDE && kind != CAP_PHOTO) return CAP_SUPPORTED;
+     * a photo sent to them would be dropped, so it needs an explicit true. (Voice was
+     * the matter of any computer at the broker then.) */
+    if (!s->capabilities_present && s->agent == AGENT_CLAUDE && kind != CAP_PHOTO && kind != CAP_VOICE) return CAP_SUPPORTED;
     return s->capabilities[kind];
 }
 

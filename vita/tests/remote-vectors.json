@@ -1,0 +1,42 @@
+{
+  "pid": "0123456789abcdef",
+  "key": "5f9ad463c87134663c7dcbc74c259e9fcff6f7d5e36d83f81ff4bd6efed21465",
+  "time": 1800000000,
+  "word": "bd892a7651fbee1f0f818a58887532f8",
+  "hello": "02bd892a7651fbee1f0f818a58887532f832d449a7539362ee3dd408629b71680d13f2ed544a3d4e437959d03fb50a0895",
+  "welcome": "0371b394dd7f539be7a1af74450b355161000000006b49d200b224e04582d8f45894a58f2addba9bea4551055698958dd2922111de2137891e",
+  "keys": {
+    "r": "2216cd1a7353d7e5ddc5309e602ed76a2858fede6a1834b0c0c0059ad029d2a9",
+    "h": "fa8461e5721b4e9090c688bdbfbaebb946627603f00a5ddf7925c80e1771600b"
+  },
+  "messages": [
+    {
+      "from": "remote",
+      "topic": "mode",
+      "body": "736f6661",
+      "nonce": "23804202a69f10dc5ba056d0",
+      "sealed": "04000000000000000123804202a69f10dc5ba056d06bcba9a2d17d2629c1ff1156b8679f8d45ca9d2bd7bab015dc1f"
+    },
+    {
+      "from": "hub",
+      "topic": "session/a1/status",
+      "body": "7b227374617465223a2269646c65222c2270726f6a656374223a22e7abb9e69e97227d",
+      "nonce": "f378159e9f760806090b2982",
+      "sealed": "040000000000000001f378159e9f760806090b2982686bfbb8be7e9c5916ce3f665a86d6c1ada31cc5037ca3037b3cf7de1b020ce76376272739795f9c44bc967b7db46e098102e4e95f942bec741de6fbb2bbc8c04d443b79ace3"
+    },
+    {
+      "from": "hub",
+      "topic": "session/a1/turn",
+      "body": "",
+      "nonce": "a0539f9129d655f2d6dc8932",
+      "sealed": "040000000000000002a0539f9129d655f2d6dc893291139431c58fa490785fa99655fac47a75e2def1227586d4e7c7d353bd1dcd5e94"
+    },
+    {
+      "from": "remote",
+      "topic": "session/a1/response/00ff",
+      "body": "7b22726964223a2230306666222c2263686f696365223a22616c6c6f77227d",
+      "nonce": "062c83304b72ad02f3787e3b",
+      "sealed": "040000000000000002062c83304b72ad02f3787e3b50591f3193bb5bc6b6ba67e0e2921364b6fa07ee4c20b878ff4782c11950e4a07356dcf4cccd3c600cea4e27b01af38d8de53dd5249b6c6ac4fc8526f2003245b8e9be3bba178a7ac5"
+    }
+  ]
+}

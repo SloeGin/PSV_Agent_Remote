@@ -496,7 +496,7 @@ static void draw_hints(HintCtx ctx, Mode mode) {
         break;
     case HINT_SETTINGS:
         x = hint_glyph(x, GLYPH_CROSS, "Select");
-        x = hint_glyph(x, GLYPH_SQUARE, "Remove broker");
+        x = hint_glyph(x, GLYPH_SQUARE, "Remove");
         hint_glyph(x, GLYPH_CIRCLE, "Back");
         hint_key(SCREEN_W - PAD - hint_width("START", "Close"), "START", "Close");
         return;
@@ -851,7 +851,7 @@ static void draw_turn(const Model *m, const Session *s, const UiView *v, int bot
         case DL_AGENT: gfx_text(F_SANS, PAD, y + 3, C_TEXT2, BODY_SIZE, t + d->start, d->len); break;
         case DL_TOOL: {
             const TurnItem *it = &s->turn[d->item];
-            int x = gfx_text(F_MONO, PAD, y + 4, C_TEAL, 14, "▸ ", -1);
+            int x = gfx_text(F_MONO, PAD, y + 4, C_TEAL, 14, "→ ", -1);
             x = gfx_text(F_MONO, x, y + 4, C_MUTED, 14, it->tool, -1) + 12;
             text_fit(F_MONO, x, y + 4, C_MUTED, 14, t, SCREEN_W - PAD - 14 - x, false);
             break;
@@ -1540,9 +1540,13 @@ void ui_draw(const Model *m, const UiView *v, uint64_t now) {
     const Session *s = m->cur >= 0 ? &m->s[m->cur] : NULL;
     const Request *r = model_current_request(m);
     if (!s) {
-        const char *t1 = "No sessions yet";
-        const char *t2 = "Connect an agent on your computer to see its sessions here.";
-        const char *t3 = "You’ll get a chime when it needs a decision.";
+        char busy[128];
+        snprintf(busy, sizeof busy, "The computer is in use by %s", v->busy_by ? v->busy_by : "");
+        const char *t1 = v->busy_by ? busy : "No sessions yet";
+        const char *t2 = v->busy_by ? "Its sessions come here when that remote is off, or when you hand over on the computer." :
+                         v->paired ? "Start an agent on your computer to see its session here." :
+                         "Press START and choose “Pair a computer” to see its sessions here.";
+        const char *t3 = v->busy_by ? "" : "You’ll get a chime when it needs a decision.";
         gfx_text(F_SANS, (SCREEN_W - gfx_text_width(F_SANS, 22, t1, -1)) / 2, 222, C_TEXT, 22, t1, -1);
         gfx_text(F_SANS, (SCREEN_W - gfx_text_width(F_SANS, 14, t2, -1)) / 2, 262, C_MUTED, 14, t2, -1);
         gfx_text(F_SANS, (SCREEN_W - gfx_text_width(F_SANS, 14, t3, -1)) / 2, 284, C_MUTED, 14, t3, -1);
@@ -1600,7 +1604,7 @@ static void draw_capabilities(const Model *m, const SessionList *l) {
     g_theme = agent_theme(s);
     g_n_hits = 0;
     gfx_rect(0, TOP_H, SCREEN_W, HINT_Y - TOP_H, C_SCRIM);
-    int w = 760, h = 324 + 42, x = (SCREEN_W - w) / 2, y = (HINT_Y - h) / 2;
+    int w = 760, h = 324 + 84, x = (SCREEN_W - w) / 2, y = (HINT_Y - h) / 2;
     gfx_panel(x, y, w, h, 12, C_LINE, C_BAR);
     char title[128];
     snprintf(title, sizeof title, "%s · Capabilities", s ? s->project : "Session ended");
@@ -1608,11 +1612,11 @@ static void draw_capabilities(const Model *m, const SessionList *l) {
     char intro[100];
     snprintf(intro, sizeof intro, "%s · Available controls for this session.", s ? agent_name(s->agent) : "Agent");
     gfx_text(F_SANS, x + 24, y + 55, C_MUTED, 14, intro, -1);
-    static const char *const labels[CAP_COUNT] = {"Approvals", "Questions", "Replies", "Stop", "Photos"};
+    static const char *const labels[CAP_COUNT] = {"Approvals", "Questions", "Replies", "Stop", "Photos", "Voice"};
     static const char *const descriptions[CAP_COUNT] = {
         "Approve or deny a tool request.", "Answer a question from the agent.",
         "Send a message to continue a session.", "Ask the session to stop its current turn.",
-        "Attach a photo from the camera to a reply."
+        "Attach a photo from the camera to a reply.", "Speak a reply; the computer writes it down."
     };
     for (int i = 0; i < CAP_COUNT; i++) {
         int ry = y + 96 + i * 42;
@@ -1717,21 +1721,22 @@ void ui_draw_sessions(const Model *m, const SessionList *l, const UiView *v, uin
 
 /* ---------- settings ---------- */
 
-void ui_draw_settings(const Model *m, const AppConfig *c, const SettingsState *s, int connected_idx,
+void ui_draw_settings(const Model *m, const AppConfig *c, const Pairs *ps, const SettingsState *s, int connected_idx,
                       const UiView *v, uint64_t now) {
     use_app_theme();
     g_n_hits = 0;
     draw_top(m, v, false, now);
-    gfx_text_spaced(F_MONO_MED, PAD, 56, C_MUTED, 11, 2, "SETTINGS · MQTT BROKERS");
+    gfx_text_spaced(F_MONO_MED, PAD, 56, C_MUTED, 11, 2, ps->n ? "SETTINGS · COMPUTERS" : "SETTINGS");
 
-    int n = settings_row_count(c), area_top = 80, area_h = HINT_Y - 8 - area_top;
-    int ys[MAX_BROKERS + 5], y = 0;
+    int n = settings_row_count(c, ps), area_top = 80, area_h = HINT_Y - 8 - area_top;
+    int ys[MAX_PAIRS + MAX_BROKERS + 6], y = 0;
+    SettingsRow last = ps->n ? ROW_PAIR : ROW_ADD; /* a line under it */
     for (int i = 0; i < n; i++) {
-        SettingsRow row = settings_row_at(c, i);
+        SettingsRow row = settings_row_at(c, ps, i);
         if (row == ROW_EXIT) y += 17;
         ys[i] = y;
         y += 44;
-        if (row == ROW_ADD) y += 17;
+        if (row == last) y += 17;
     }
     int offset = 0;
     if (y > area_h) {
@@ -1742,25 +1747,48 @@ void ui_draw_settings(const Model *m, const AppConfig *c, const SettingsState *s
     for (int i = 0; i < n; i++) {
         int ry = area_top + ys[i] - offset;
         if (ry < area_top - 2 || ry + 44 > HINT_Y) continue;
-        SettingsRow row = settings_row_at(c, i);
+        SettingsRow row = settings_row_at(c, ps, i);
+        int nth = i - settings_row_index(c, ps, row);
         bool on = i == s->cursor;
         if (on) gfx_panel(PAD, ry, SCREEN_W - 2 * PAD, 44, 8, C_LINE, C_TABON);
         hit(HIT_SETTING, i, PAD, ry, SCREEN_W - 2 * PAD, 44);
         int ty = ry + 12;
         char buf[64];
         switch (row) {
+        case ROW_COMPUTER: {
+            int bx = gfx_text(F_SANS, PAD + 14, ty, on ? C_TEXT : C_TEXT2, 16, ps->p[nth].name, -1);
+            const Target *b = &ps->p[nth].b;
+            snprintf(buf, sizeof buf, "%.40s:%d", b->host[0], b->port);
+            gfx_text(F_MONO, bx + 12, ty + 3, C_MUTED, 12, buf, -1);
+            NetLink l;
+            char tag[96];
+            unsigned color = C_MUTED;
+            const char *err = nth == ps->active && connected_idx < 0 ? settings_error_text(net_broker_error(nth)) : NULL;
+            if (err) snprintf(tag, sizeof tag, "%s", err), color = C_ROSE;
+            else if (!target_same(b, &ps->p[ps->active].b)) snprintf(tag, sizeof tag, "%s", on ? "SWITCH BROKER" : "OTHER BROKER");
+            else if (connected_idx < 0 || !net_link(ps->p[nth].pid, &l)) snprintf(tag, sizeof tag, "CONNECTING…"), color = C_AMBER;
+            else if (l.state == LINK_HERE) snprintf(tag, sizeof tag, "● CONNECTED"), color = C_TEAL;
+            else if (l.state == LINK_BUSY) snprintf(tag, sizeof tag, "IN USE BY %s", l.by), color = C_AMBER;
+            else snprintf(tag, sizeof tag, "NOT THERE");
+            gfx_text(F_MONO, SCREEN_W - PAD - 14 - gfx_text_width(F_MONO, 12, tag, -1), ty + 3, color, 12, tag, -1);
+            break;
+        }
+        case ROW_PAIR:
+            gfx_text(F_SANS, PAD + 14, ty, C_BRAND, 16, "+ Pair a computer", -1);
+            if (last == ROW_PAIR) gfx_rect(PAD, ry + 52, SCREEN_W - 2 * PAD, 1, C_LINE2);
+            break;
         case ROW_BROKER: {
-            snprintf(buf, sizeof buf, "%s:%d", c->brokers[i].host, c->brokers[i].port);
+            snprintf(buf, sizeof buf, "%s:%d", c->brokers[nth].host, c->brokers[nth].port);
             int bx = gfx_text(F_MONO, PAD + 14, ty, on ? C_TEXT : C_TEXT2, 16, buf, -1);
-            if (c->brokers[i].tls) { /* encrypted: stands in for a lock icon */
+            if (c->brokers[nth].tls) { /* encrypted: stands in for a lock icon */
                 gfx_panel(bx + 10, ty + 1, 34, 18, 4, C_TEAL_DEEP, on ? C_TABON : C_BG);
                 gfx_text_spaced(F_MONO_MED, bx + 16, ty + 3, C_TEAL, 11, 1, "TLS");
             }
-            const char *err = i == connected_idx ? NULL : settings_error_text(net_broker_error(i));
-            const char *tag = i == connected_idx ? "● CONNECTED" : err ? err : i == c->active ? "CONNECTING…" : NULL;
+            const char *err = nth == connected_idx ? NULL : settings_error_text(net_broker_error(nth));
+            const char *tag = nth == connected_idx ? "● CONNECTED" : err ? err : nth == c->active ? "CONNECTING…" : NULL;
             if (tag)
                 gfx_text(F_MONO, SCREEN_W - PAD - 14 - gfx_text_width(F_MONO, 12, tag, -1), ty + 3,
-                         i == connected_idx ? C_TEAL : err ? C_ROSE : C_AMBER, 12, tag, -1);
+                         nth == connected_idx ? C_TEAL : err ? C_ROSE : C_AMBER, 12, tag, -1);
             break;
         }
         case ROW_ADD:
@@ -1793,4 +1821,107 @@ void ui_draw_settings(const Model *m, const AppConfig *c, const SettingsState *s
     }
     ov.banner_project[0] = 0;
     draw_overlays(&ov, now);
+}
+
+static void centered(FontFace f, int cx, int y, unsigned color, int size, const char *s) {
+    gfx_text(f, cx - gfx_text_width(f, size, s, -1) / 2, y, color, size, s, -1);
+}
+
+/* Pairing: the camera's picture or the big digits at the left, what to do and the keys at the right. */
+void ui_draw_pairing(const PairView *p, const uint32_t *live, const UiView *v, uint64_t now) {
+    use_app_theme();
+    g_n_hits = 0;
+    const int px = 16, py = (SCREEN_H - 435) / 2, pw = 580, ph = 435, mid = px + pw / 2, tx = px + pw + 24, tw = SCREEN_W - PAD - tx;
+    char big[96] = "", name[64];
+    const char *lines[4] = {0};
+    bool pic = p->step == PAIR_SCAN || (p->step == PAIR_JOIN && live);
+    utf8_copy(name, sizeof name, p->name[0] ? p->name : "the computer", 28);
+    if (pic && live) gfx_image(px, py, pw, ph, live, 640, 480);
+    else gfx_panel(px, py, pw, ph, 12, C_LINE, C_PANEL);
+    if (pic && !live) centered(F_SANS, mid, py + ph / 2 - 10, C_MUTED, 18, "Starting camera…");
+    char a[96];
+    const char *title = "PAIR A COMPUTER", *cross = NULL, *square = NULL, *circle = "Cancel";
+    switch (p->step) {
+    case PAIR_OFF:
+    case PAIR_SCAN:
+        lines[0] = "On the computer, open";
+        lines[1] = "Settings > Remote > Add";
+        lines[2] = "and point the back camera";
+        lines[3] = "at the code there.";
+        square = "Use six digits";
+        break;
+    case PAIR_JOIN:
+    case PAIR_KEEP:
+        snprintf(a, sizeof a, "%s", name);
+        lines[0] = "Connecting to";
+        lines[1] = a;
+        break;
+    case PAIR_CHECK:
+        snprintf(big, sizeof big, "%s", p->check);
+        snprintf(a, sizeof a, "%s", name);
+        lines[0] = a;
+        lines[1] = "shows this number too?";
+        lines[2] = "Then say yes there.";
+        break;
+    case PAIR_SEARCH:
+        lines[0] = "On the computer, open";
+        lines[1] = "Settings > Remote > Add.";
+        lines[2] = "Both have to be in the";
+        lines[3] = "same network for this.";
+        centered(F_SANS, mid, py + ph / 2 - 12, C_MUTED, 20, "Looking for a computer…");
+        break;
+    case PAIR_DIGITS:
+        snprintf(big, sizeof big, "%.3s %s", p->digits, p->digits + 3);
+        snprintf(a, sizeof a, "%s,", name);
+        lines[0] = "Type these digits on";
+        lines[1] = a;
+        lines[2] = "then say yes there.";
+        square = "Another computer";
+        break;
+    case PAIR_SURE:
+        snprintf(big, sizeof big, "Does %s say", name);
+        centered(F_SANS_MED, mid, py + ph / 2 + 4, C_TEXT, 24, "that it is paired?");
+        lines[0] = "If it doesn't, something";
+        lines[1] = "else has answered.";
+        cross = "Yes, it does";
+        circle = "No";
+        break;
+    case PAIR_DONE:
+        snprintf(big, sizeof big, "Paired with %s", name);
+        lines[0] = "Its sessions come here";
+        lines[1] = "from now on.";
+        circle = "Close";
+        break;
+    case PAIR_FAILED:
+        snprintf(big, sizeof big, "Not paired");
+        cross = "Try again";
+        circle = "Close";
+        break;
+    }
+    if (big[0]) {
+        bool number = p->step == PAIR_CHECK || p->step == PAIR_DIGITS;
+        int size = number ? 72 : 24, y = number ? py + ph / 2 - 44 : py + ph / 2 - (p->step == PAIR_SURE ? 30 : 40);
+        centered(number ? F_MONO_MED : F_SANS_MED, mid, y, p->step == PAIR_DONE ? C_TEAL : p->step == PAIR_FAILED ? C_ROSE : C_TEXT, size, big);
+    }
+    int y = py + 4;
+    gfx_text_spaced(F_MONO_MED, tx, y, C_MUTED, 11, 2, title);
+    y += 32;
+    for (int i = 0; i < 4 && lines[i]; i++, y += 27) text_fit(F_SANS, tx, y, C_TEXT, 18, lines[i], tw, false);
+    y = py + ph - 48 * ((cross != NULL) + (square != NULL) + 1) + 14;
+    const struct { Glyph g; const char *label; } keys[] = {{GLYPH_CROSS, cross}, {GLYPH_SQUARE, square}, {GLYPH_CIRCLE, circle}};
+    for (int i = 0; i < 3; i++) {
+        if (!keys[i].label) continue;
+        gfx_glyph(keys[i].g, tx, y + 2, 18, C_BG);
+        gfx_text(F_SANS, tx + 32, y, C_TEXT, 18, keys[i].label, -1);
+        y += 48;
+    }
+    if (p->note) {
+        int w = gfx_text_width(F_SANS, 16, p->note, -1) + 28;
+        if (p->step == PAIR_FAILED) centered(F_SANS, mid, py + ph / 2 + 4, C_TEXT2, 16, p->note);
+        else {
+            gfx_panel(mid - w / 2, py + ph - 54, w, 38, 9, C_LINE, C_TABON);
+            centered(F_SANS, mid, py + ph - 46, C_TEXT, 16, p->note);
+        }
+    }
+    draw_overlays(v, now);
 }

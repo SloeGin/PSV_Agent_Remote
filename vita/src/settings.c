@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "util.h"
+
 static const int DIM_STEPS[] = {60, 300, 600, 0}; /* seconds; 0 = never */
 
 static void toast(SettingsState *s, const char *msg, uint64_t now) {
@@ -10,15 +12,31 @@ static void toast(SettingsState *s, const char *msg, uint64_t now) {
     s->toast_until_ms = now + TOAST_MS;
 }
 
-int settings_row_count(const AppConfig *c) { return c->n_brokers + 5; }
-
-SettingsRow settings_row_at(const AppConfig *c, int index) {
-    if (index < c->n_brokers) return ROW_BROKER;
-    return (SettingsRow)(ROW_ADD + (index - c->n_brokers));
+/* How many rows of a kind there are. */
+static int rows_of(const AppConfig *c, const Pairs *ps, SettingsRow row) {
+    switch (row) {
+    case ROW_COMPUTER: return ps->n;
+    case ROW_BROKER: return ps->n ? 0 : c->n_brokers;
+    case ROW_ADD: return ps->n ? 0 : 1;
+    default: return 1;
+    }
 }
 
-int settings_row_index(const AppConfig *c, SettingsRow row) {
-    return row == ROW_BROKER ? 0 : c->n_brokers + (row - ROW_ADD);
+int settings_row_index(const AppConfig *c, const Pairs *ps, SettingsRow row) {
+    int n = 0;
+    for (int r = ROW_COMPUTER; r < (int)row; r++) n += rows_of(c, ps, (SettingsRow)r);
+    return n;
+}
+
+int settings_row_count(const AppConfig *c, const Pairs *ps) { return settings_row_index(c, ps, ROW_EXIT) + 1; }
+
+SettingsRow settings_row_at(const AppConfig *c, const Pairs *ps, int index) {
+    for (int r = ROW_COMPUTER; r < ROW_EXIT; r++) {
+        int n = rows_of(c, ps, (SettingsRow)r);
+        if (index < n) return (SettingsRow)r;
+        index -= n;
+    }
+    return ROW_EXIT;
 }
 
 static int next_dim(int current) {
@@ -28,7 +46,7 @@ static int next_dim(int current) {
     return DIM_STEPS[0];
 }
 
-SettingsResult settings_handle(SettingsState *s, AppConfig *c, const Actions *a, uint64_t now) {
+SettingsResult settings_handle(SettingsState *s, AppConfig *c, Pairs *ps, const Actions *a, uint64_t now) {
     if (a->back || a->settings) {
         s->open = false;
         return SET_CLOSED;
@@ -38,12 +56,21 @@ SettingsResult settings_handle(SettingsState *s, AppConfig *c, const Actions *a,
     if (step) {
         s->cursor += step > 0 ? 1 : -1;
         if (s->cursor < 0) s->cursor = 0;
-        if (s->cursor >= settings_row_count(c)) s->cursor = settings_row_count(c) - 1;
+        if (s->cursor >= settings_row_count(c, ps)) s->cursor = settings_row_count(c, ps) - 1;
     }
-    SettingsRow row = settings_row_at(c, s->cursor);
+    SettingsRow row = settings_row_at(c, ps, s->cursor);
+    int nth = s->cursor - settings_row_index(c, ps, row);
     if (a->confirm) {
         switch (row) {
-        case ROW_BROKER: c->active = s->cursor; return SET_CHANGED;
+        case ROW_COMPUTER:
+            if (target_same(&ps->p[ps->active].b, &ps->p[nth].b)) return SET_NONE; /* all computers of a broker are here at once */
+            ps->active = nth;
+            return SET_PAIRS;
+        case ROW_PAIR:
+            if (ps->n < MAX_PAIRS) return SET_PAIR;
+            toast(s, "Forget a computer first; the list is full", now);
+            return SET_NONE;
+        case ROW_BROKER: c->active = nth; return SET_CHANGED;
         case ROW_ADD: s->want_ime = true; return SET_NONE;
         case ROW_SOUND: c->sound = !c->sound; return SET_CHANGED;
         case ROW_TOUCH: c->front_touch = !c->front_touch; return SET_CHANGED;
@@ -51,8 +78,24 @@ SettingsResult settings_handle(SettingsState *s, AppConfig *c, const Actions *a,
         case ROW_EXIT: return SET_EXIT;
         }
     }
+    if (a->square && row == ROW_COMPUTER) { /* pairing again takes both devices: not by one press */
+        const Pair *p = &ps->p[nth];
+        if (strcmp(s->forget, p->pid) || now >= s->forget_until_ms) {
+            char msg[64], name[41];
+            snprintf(s->forget, sizeof s->forget, "%s", p->pid);
+            s->forget_until_ms = now + TOAST_MS;
+            utf8_copy(name, sizeof name, p->name, strlen(p->name));
+            snprintf(msg, sizeof msg, "Press again to forget %s", name);
+            toast(s, msg, now);
+            return SET_NONE;
+        }
+        s->forget[0] = 0;
+        pairs_remove(ps, nth);
+        toast(s, "Forgotten; remove it on the computer too", now);
+        return SET_PAIRS;
+    }
     if (a->square && row == ROW_BROKER) {
-        if (!config_remove_broker(c, s->cursor)) {
+        if (!config_remove_broker(c, nth)) {
             toast(s, "Keep at least one broker", now);
             return SET_NONE;
         }
@@ -87,6 +130,9 @@ const char *settings_error_text(NetError e) {
     case NETERR_UNREACHABLE: return "Can't reach broker";
     case NETERR_KEY: return "Key rejected";
     case NETERR_TLS: return "TLS error";
+    case NETERR_LOGIN: return "User or password refused";
+    case NETERR_CERT: return "Not the broker it was: pair again";
+    case NETERR_DATES: return "Its certificate has expired";
     case NETERR_NO_KEY: return "No key: pair this PSV first";
     case NETERR_NONE: break;
     }

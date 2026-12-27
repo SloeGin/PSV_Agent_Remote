@@ -7,6 +7,7 @@
 #include "config.h"
 #include "model.h"
 #include "net.h"
+#include "pairing.h"
 #include "sessionlist.h"
 #include "settings.h"
 
@@ -28,6 +29,8 @@ typedef struct {
     int table_focus;  /* the overflowing table the right stick pans, or -1 */
     int table_pan[UI_MAX_TABLES]; /* pixels each table is shifted left */
     bool voice_ok;    /* a computer on the broker can transcribe: Speak is live */
+    bool paired;      /* with a computer */
+    const char *busy_by; /* another remote is in use there; NULL: no */
     int voice_level;  /* 0-100 while recording */
     int voice_secs;   /* seconds recorded so far */
     ReplyHint quick;  /* D-pad quick-action hint band; show = false for none */
@@ -42,8 +45,10 @@ void ui_fini(void);
 
 /* Call between vita2d_start_drawing and vita2d_end_drawing. */
 void ui_draw(const Model *m, const UiView *v, uint64_t now);
-void ui_draw_settings(const Model *m, const AppConfig *c, const SettingsState *s, int connected_idx,
+void ui_draw_settings(const Model *m, const AppConfig *c, const Pairs *ps, const SettingsState *s, int connected_idx,
                       const UiView *v, uint64_t now);
+/* live: the camera's picture, or NULL. */
+void ui_draw_pairing(const PairView *p, const uint32_t *live, const UiView *v, uint64_t now);
 void ui_draw_sessions(const Model *m, const SessionList *l, const UiView *v, uint64_t now);
 
 /* What a front-panel tap at (x, y) lands on, from the last draw. */

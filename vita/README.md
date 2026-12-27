@@ -14,11 +14,18 @@ cmake --build vita/build        # produces vita/build/psv_agent_remote.vpk
 
 ## Tests
 
-The platform-independent code (protocol, model, layout, Markdown, input mapping, reply drawer, config, PSK parsing, the audio ring buffer and screen dimming) builds with the host compiler under ASan and UBSan, so no SDK is needed. UI tests use a recording renderer to verify theme colors and modal hit regions; they do not emulate Vita fonts or GPU output:
+The platform-independent code (protocol, model, sealing, pairing, reading codes, layout, Markdown, input mapping, reply drawer, config, PSK parsing, the audio ring buffer and screen dimming) builds with the host compiler under ASan and UBSan, so no SDK is needed. UI tests use a recording renderer to verify theme colors and modal hit regions; they do not emulate Vita fonts or GPU output:
 
 ```bash
 make -C vita/tests                                        # prints ALL PASS when every test passes
 make -C vita/tests mqtt_smoke && vita/tests/mqtt_smoke    # talks to a real broker (MQTT_HOST)
+```
+
+`remote_host` is the app without its screen; Shin Azabu's hub is tested with it. In `hub/` of a Shin Azabu checkout, with Docker running:
+
+```bash
+make -C vita/tests remote_host
+SHINAZABU_VITA_HOST=$PWD/vita/tests/remote_host node --test <ShinAzabu>/hub/test/vita-chain.test.js
 ```
 
 ## Files on the Vita
@@ -26,6 +33,7 @@ make -C vita/tests mqtt_smoke && vita/tests/mqtt_smoke    # talks to a real brok
 Everything lives in `ux0:data/psv_agent_remote/`:
 
 - `config.txt`: settings and the broker list, also editable from the Settings page (START). A plaintext broker is written `broker=IP[:port]` (port 1883 by default), an encrypted one `broker=tls://IP[:port]` (port 8883 by default).
+- `pairs.txt`: the paired computers with their keys and the broker's login. Keep it to yourself; without it, pair again.
 - `psk.txt`: the pre-shared key for `tls://` brokers, one line `<identity>:<64 hex digits>`, created by `tools/psk_pair.py`.
 
 Versions before the rename used `ux0:data/psv_claude_remote/`; the app moves that folder on first start.
@@ -42,6 +50,8 @@ Versions before the rename used `ux0:data/psv_claude_remote/`; the app moves tha
 | `reply.c` | Reply drawer: presets, Type…, Speak and the draft box |
 | `mic.c`, `voicebuf.c` | Microphone thread and its ring buffer for voice replies |
 | `screen.c` | Stops rendering while dimmed |
+| `pairing.c`, `handshake.c`, `scan.c` | Pairing: its steps, its messages, reading the code from the camera |
+| `pairs.c`, `links.c`, `line.c` | Paired computers, who is there, the sealed line |
 | `config.c`, `psk.c`, `util.c`, `audio.c` | Config file, key file, UTF-8 helpers, chimes |
 
 ## Fonts and artwork

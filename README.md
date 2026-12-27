@@ -52,8 +52,9 @@ handle the remote.
   chimes when a session needs you, and any button or touch wakes it.
 - **VS Code panel.** The extension's side-bar panel shows the hub, the broker,
   the remote and this computer's sessions, and keeps the hub running.
-- **Optional TLS-PSK.** Encrypt the Vita-to-broker connection; see the
-  [encrypted setup](#encrypted-broker-tls-psk). The hub can use TLS and a login too.
+- **Pairing.** Scan the code that Shin Azabu shows, or type the Vita's six digits
+  there. No address to type and no key to copy; everything between the Vita and
+  the computer is sealed, whatever the broker is. Several computers can be paired.
 
 ## How it works
 
@@ -83,7 +84,8 @@ Codex ── App Server ───────┘    │
 
 ### 1. Start the broker
 
-For a trusted local network, a Mosquitto listener can use:
+What a paired Vita and the computer say is sealed, so a plain broker in your own
+network will do. A Mosquitto listener can use:
 
 ```conf
 listener 1883 0.0.0.0
@@ -91,8 +93,11 @@ allow_anonymous true
 ```
 
 Add it to your Mosquitto configuration, start/restart the broker, and allow its
-port through the host firewall. This listener has no authentication or encryption;
-use the [TLS-PSK setup](#encrypted-broker-tls-psk) on shared networks.
+port through the host firewall. For a broker that is reached over the internet, use
+TLS and a login; the Vita gets both when it is paired. TLS 1.2 is needed.
+
+Without pairing, whoever reaches this listener can approve commands: see the
+[TLS-PSK setup](#encrypted-broker-tls-psk) for the old hooks.
 
 Example address throughout this guide: `192.168.1.20:1883`. Replace it with your
 broker's actual address.
@@ -133,9 +138,26 @@ hooks refer to it. Remove them with `.venv/bin/python install.py --uninstall`.
 Build `vita/build/psv_agent_remote.vpk` using the [Vita build guide](vita/README.md).
 Upload it through VitaShell's FTP server, then open the VPK in VitaShell to install.
 
-Open Agent Remote on the Vita, press **START → Add broker**, and enter your
-broker's LAN address, such as `192.168.1.20`. Select it; the top bar shows **LINK**
-once connected. The Vita and computer must use the same broker.
+**Pair it.** In Shin Azabu open **Settings → Remote → Add a remote…**. On the Vita
+press **START → Pair a computer** and point the back camera at the code. Both
+screens show the same four digits; say yes in Shin Azabu.
+
+If the code cannot be scanned, choose the six digits on the Vita (it has to be in
+the same network as the computer, only this once) and type them in Shin Azabu.
+Then the Vita asks whether the computer shows it as paired.
+
+Do the same for each computer. All computers at the same broker are shown together.
+For computers at another broker, choose one of them in Settings with ✕: the Vita
+switches to its broker, and never by itself. A computer that has a paired remote no longer
+listens to one that is not, such as version 1 of this app. Several remotes can be
+paired with one computer; one is in use at a time, and Shin Azabu can hand over.
+
+To forget a computer, press □ twice on it in Settings, and remove the Vita in Shin
+Azabu as well. If a Vita is lost, remove it there: until then it can approve commands.
+
+**With the old hooks** there is no pairing: press **START → Add broker** and enter
+the broker's LAN address, such as `192.168.1.20`. Brokers are not used while a
+computer is paired.
 
 ## Using it
 
@@ -153,7 +175,7 @@ once connected. The Vita and computer must use the same broker.
 | ✕ / ○ | Confirm / back; hold ✕ on **Speak** or **Keep speaking** to talk |
 | □ | Hide/show a decision sheet, or open/fold the reply drawer |
 | △ | Toggle sofa/desk on the main screen; show capabilities in the session list |
-| START | Settings: brokers, sound, touch, dimming, exit |
+| START | Settings: computers, pairing, sound, touch, dimming, exit |
 
 On the session screen, with no decision pending and the reply drawer folded, the
 D-pad gives quick actions. Hold a direction until a
@@ -183,7 +205,7 @@ reply shows **NOT CONFIRMED** and preserves typed text.
 To speak a reply, hold ↑ and then hold ✕ while talking (or highlight **Speak**
 in the reply drawer and hold ✕), up to 30 seconds, and release. The transcript is added to the draft; nothing is
 sent until you select **Send**. Hold ✕ on **Keep speaking** in the draft to add
-more. Speak is dimmed when no computer on the broker can transcribe, and the
+more. Speak is dimmed when the session's computer cannot transcribe, and the
 Vita's microphone is unmuted only while you hold ✕.
 
 To send a photo, hold ↓ and press ✕ (or highlight **Photo** in the reply drawer
@@ -194,8 +216,7 @@ photo alone. If a typed reply is already waiting for the agent's turn to end,
 the photo joins that reply. **Remove photo** drops it and keeps the words. The
 **Photo** row appears only for sessions that can take images.
 
-Photos travel over MQTT like replies: they are encrypted only when the broker
-uses [TLS-PSK](#encrypted-broker-tls-psk). The hub saves each photo it
+Photos and speech are sealed like everything else once the Vita is paired. The hub saves each photo it
 delivers in `~/.local/share/shinazabu-hub/photos/` and deletes saved photos after
 24 hours. Claude receives the file's path and opens it with its Read tool.
 
@@ -207,7 +228,7 @@ palette. Conversations and capability popups use the corresponding Agent palette
 
 ## Encrypted broker (TLS-PSK)
 
-On a network you share with others, use TLS with a pre-shared key between the Vita and the broker. An encrypted broker never falls back to plaintext. While one is selected, the Vita never switches to a plaintext broker on its own.
+Only for the old hooks; a paired Vita needs none of this. On a network you share with others, use TLS with a pre-shared key between the Vita and the broker. An encrypted broker never falls back to plaintext. While one is selected, the Vita never switches to a plaintext broker on its own.
 
 The hub can use TLS to the broker as well (Settings → Remote in Shin Azabu). The old Python bridges use plain MQTT; with those, run the bridge and broker on the same computer and connect the bridge to `127.0.0.1`; only the Vita uses the network-facing TLS listener.
 
@@ -245,7 +266,7 @@ The hub can use TLS to the broker as well (Settings → Remote in Shin Azabu). T
 
 ## Testing without a Vita
 
-`tools/fake_psv.py` can answer broker requests interactively:
+`tools/fake_psv.py` answers requests that are not sealed (the old hooks, or a hub that nothing is paired with):
 
 ```bash
 hooks/.venv/bin/python tools/fake_psv.py --host 192.168.1.20
@@ -282,5 +303,6 @@ MIT, see [LICENSE](LICENSE), except for the parts below.
 
 Fonts are subsets of Noto Sans SC, JetBrains Mono and Space Grotesk, under the
 SIL Open Font License (`vita/assets/OFL-*.txt`). Vendored cJSON and Eclipse Paho
-MQTTPacket retain their licenses in `vita/third_party/`. The VSIX includes dependency
+MQTTPacket retain their licenses in `vita/third_party/`, as does quirc (ISC), which reads
+the codes and has two marked changes of ours. The VSIX includes dependency
 license metadata inside its bundled wheels.

@@ -1,28 +1,23 @@
 #include "net.h"
 
-#include <psp2/kernel/processmgr.h>
-#include <psp2/kernel/threadmgr.h>
-#include <psp2/net/net.h>
-#include <psp2/net/netctl.h>
-#include <psp2/sysmodule.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "links.h"
 #include "mqtt_client.h"
 #include "outbox.h"
+#include "plat.h"
 #include "protocol.h"
 #include "psk.h"
 #include "reconnect.h"
 
 #define INBOX_CAP 256
-#define NET_MEM_SIZE (1 * 1024 * 1024)
 #define CONNECT_KEEPALIVE_S 30
 
 #define TOPIC_ONLINE "claude/psv/online"
 #define TOPIC_MODE "claude/psv/mode"
 
-static SceKernelLwMutexWork g_lock;
 static InMsg g_inbox[INBOX_CAP];
 static int g_in_head, g_in_count;
 static Outbox g_outbox;
@@ -38,23 +33,25 @@ static volatile int g_connected_idx = -1;
 static char g_broker_key[64]; /* broker_key() of the last broker we connected to */
 static volatile NetError g_errors[MAX_BROKERS];
 static volatile int g_running;
-static SceUID g_thread = -1;
-static uint8_t g_net_mem[NET_MEM_SIZE];
 
-static void lock(void) { sceKernelLockLwMutex(&g_lock, 1, NULL); }
-static void unlock(void) { sceKernelUnlockLwMutex(&g_lock, 1); }
+/* Paired computers: when there are any, only they count, and the brokers of config.txt are not used. */
+static Pairs g_pairs;
+static Links g_links;          /* of the net thread */
+static MqttClient *g_client;   /* what g_links speaks through */
+static NetLink g_shown[MAX_PAIRS]; /* what the app is told */
+static int g_n_shown;
+static char g_waits[LINK_SESSIONS][64]; /* sessions whose computer is not there */
+static int g_n_waits;
+static NetNews g_news;
+static volatile int64_t g_ahead;
 
-static void on_message(const char *topic, const uint8_t *payload, size_t len, void *ud) {
-    (void)ud;
-    if (protocol_is_offline_flag(topic, payload, len)) {
-        g_online_dirty = 1; /* a stale will overwrote us: say online again */
-        return;
-    }
+
+static void to_inbox(const char *topic, const uint8_t *payload, size_t len) {
     uint8_t *copy = malloc(len + 1);
     if (!copy) return;
     memcpy(copy, payload, len);
     copy[len] = '\0';
-    lock();
+    plat_lock();
     if (g_in_count == INBOX_CAP) { /* drop the oldest */
         free(g_inbox[g_in_head].payload);
         g_in_head = (g_in_head + 1) % INBOX_CAP;
@@ -65,7 +62,13 @@ static void on_message(const char *topic, const uint8_t *payload, size_t len, vo
     m->payload = copy;
     m->len = len;
     g_in_count++;
-    unlock();
+    plat_unlock();
+}
+
+static void on_message(const char *topic, const uint8_t *payload, size_t len, void *ud) {
+    (void)ud;
+    if (protocol_is_offline_flag(topic, payload, len)) g_online_dirty = 1; /* a stale will overwrote us: say online again */
+    else to_inbox(topic, payload, len);
 }
 
 /* Caller holds the lock. */
@@ -78,34 +81,34 @@ static void drop_inbox(void) {
 }
 
 bool net_pop(InMsg *out) {
-    lock();
+    plat_lock();
     bool ok = g_in_count > 0;
     if (ok) {
         *out = g_inbox[g_in_head];
         g_in_head = (g_in_head + 1) % INBOX_CAP;
         g_in_count--;
     }
-    unlock();
+    plat_unlock();
     return ok;
 }
 
 void net_publish(const char *topic, const void *payload, size_t len, int qos, int retain) {
-    lock();
+    plat_lock();
     outbox_push(&g_outbox, topic, payload, len, qos, retain);
-    unlock();
+    plat_unlock();
 }
 
 /* Send what is queued and drop what the broker acknowledged; false if the connection failed.
  * The payload is copied out so the main thread can keep queueing while we send. */
 static bool flush_outbox(MqttClient *c) {
-    lock();
+    plat_lock();
     for (int i = g_outbox.count - 1; i >= 0; i--) {
         OutMsg *m = &g_outbox.q[i];
         if (m->sent && mqtt_acked(c, m->packet_id)) outbox_ack(&g_outbox, m->packet_id);
     }
-    unlock();
+    plat_unlock();
     for (;;) {
-        lock();
+        plat_lock();
         const OutMsg *next = outbox_next_unsent(&g_outbox);
         OutMsg m;
         uint8_t *copy = NULL;
@@ -114,49 +117,221 @@ static bool flush_outbox(MqttClient *c) {
             copy = malloc(m.len ? m.len : 1);
             if (copy) memcpy(copy, m.payload, m.len);
         }
-        unlock();
+        plat_unlock();
         if (!next) return true;
         if (!copy) return true; /* out of memory: try again next poll */
         int id = mqtt_publish(c, m.topic, copy, m.len, m.qos, m.retain);
         free(copy);
         if (id < 0) return false; /* stays queued; resent after reconnect */
-        lock();
+        plat_lock();
         outbox_mark_sent(&g_outbox, m.seq, (unsigned short)id);
-        unlock();
+        plat_unlock();
     }
 }
 
 static const char *mode_str(Mode m) { return m == MODE_DESK ? "desk" : "sofa"; }
 
-static bool wifi_up(void) {
-    int state = 0;
-    return sceNetCtlInetGetState(&state) >= 0 && state == SCE_NETCTL_STATE_CONNECTED;
-}
-
 /* Sleep up to ms, waking early when stopping or the broker list changes. */
 static void nap(int ms, int generation) {
-    for (int t = 0; t < ms && g_running && g_generation == generation; t += 100) sceKernelDelayThread(100 * 1000);
+    for (int t = 0; t < ms && g_running && g_generation == generation; t += 100) plat_sleep(100);
 }
 
-static int net_thread(SceSize args, void *argp) {
-    (void)args;
-    (void)argp;
+/* A different broker: the old one's unread messages and unsent replies belong to sessions
+ * that are gone (the app drops them too). */
+static void note_broker(const char *key) {
+    plat_lock();
+    if (g_broker_key[0] && strcmp(g_broker_key, key)) {
+        drop_inbox();
+        outbox_free(&g_outbox);
+        outbox_init(&g_outbox);
+    }
+    snprintf(g_broker_key, sizeof g_broker_key, "%s", key);
+    outbox_requeue_all(&g_outbox); /* anything unacknowledged goes out again */
+    plat_unlock();
+}
+
+static NetError why(const MqttClient *c) {
+    switch (c ? mqtt_last_error(c) : MQTT_ERR_TLS) {
+    case MQTT_ERR_KEY: return NETERR_KEY;
+    case MQTT_ERR_TLS: return NETERR_TLS;
+    case MQTT_ERR_LOGIN: return NETERR_LOGIN;
+    case MQTT_ERR_CERT: return NETERR_CERT;
+    case MQTT_ERR_DATES: return NETERR_DATES;
+    default: return NETERR_UNREACHABLE;
+    }
+}
+
+/* ---------- paired computers ---------- */
+
+static bool links_send(void *ud, const char *topic, const void *body, size_t len) {
+    (void)ud;
+    return g_client && mqtt_publish(g_client, topic, body, len, 1, 0) >= 0;
+}
+static void links_tell(void *ud, const char *topic, const uint8_t *body, size_t len) {
+    (void)ud;
+    to_inbox(topic, body, len);
+}
+static void links_message(const char *topic, const uint8_t *body, size_t len, void *ud) {
+    if (!links_take(&g_links, topic, body, len, plat_ms())) *(bool *)ud = false;
+}
+
+/* What the app is shown of the links, and what it has to write down. */
+static void report(void) {
+    plat_lock();
+    g_n_shown = g_links.n;
+    for (int i = 0; i < g_links.n; i++) {
+        const Link *l = &g_links.l[i];
+        memcpy(g_shown[i].pid, l->pair.pid, sizeof g_shown[i].pid);
+        memcpy(g_shown[i].by, l->by, sizeof g_shown[i].by);
+        g_shown[i].state = l->state;
+    }
+    g_n_waits = 0;
+    for (int i = 0; i < g_links.n_s; i++)
+        if (g_links.l[g_links.s[i].link].state != LINK_HERE) memcpy(g_waits[g_n_waits++], g_links.s[i].sid, sizeof g_waits[0]);
+    int k = g_links.removed >= 0 ? g_links.removed : g_links.moved >= 0 ? g_links.moved : g_links.clocked;
+    if (k >= 0 && !g_news.pid[0]) {
+        const Link *l = &g_links.l[k];
+        memcpy(g_news.pid, l->pair.pid, sizeof g_news.pid);
+        g_news.removed = k == g_links.removed;
+        g_news.moved = !g_news.removed && k == g_links.moved;
+        g_news.ahead = l->pair.ahead;
+        g_news.b = l->pair.b;
+        int i = pairs_find(&g_pairs, l->pair.pid);
+        if (i >= 0) g_pairs.p[i].ahead = l->pair.ahead; /* for the next certificate */
+        *(g_news.removed ? &g_links.removed : g_news.moved ? &g_links.moved : &g_links.clocked) = -1;
+    }
+    plat_unlock();
+}
+
+/* The messages of the app, sealed for the computer they are for. What was sent is not kept here:
+ * a reply waits in g_links for its computer's word, an answer is asked for again. */
+static bool flush_links(void) {
+    for (;;) {
+        plat_lock();
+        const OutMsg *next = outbox_next_unsent(&g_outbox);
+        OutMsg m;
+        uint8_t *copy = NULL;
+        if (next) {
+            m = *next;
+            copy = malloc(m.len + 1);
+            if (copy) memcpy(copy, m.payload, m.len), copy[m.len] = 0;
+        }
+        plat_unlock();
+        if (!copy) return true;
+        bool ok = true;
+        if (!strcmp(m.topic, TOPIC_VOICE_FOR)) links_voice_for(&g_links, (const char *)copy);
+        else ok = links_publish(&g_links, m.topic, copy, m.len);
+        free(copy);
+        plat_lock();
+        outbox_mark_sent(&g_outbox, m.seq, 0);
+        outbox_ack(&g_outbox, 0);
+        plat_unlock();
+        if (!ok) return false;
+    }
+}
+
+/* One of the computer's addresses that answers; NULL if none does. */
+static MqttClient *join(const Pair *p, const char *client_id, const char *will, NetError *err) {
+    for (int h = 0; h < p->b.n_hosts; h++) {
+        MqttClient *c = mqtt_create_for(&p->b, h, client_id, seal_clock() + p->ahead);
+        if (c && mqtt_connect(c, will, "", 0, CONNECT_KEEPALIVE_S) == 0) {
+            *err = NETERR_NONE;
+            return c;
+        }
+        *err = why(c);
+        mqtt_destroy(c);
+        if (*err != NETERR_UNREACHABLE) return NULL;
+    }
+    return NULL;
+}
+
+/* How long the connection lasted in ms, or -1 when there was none. */
+static int64_t paired_session(const char *client_id, int generation) {
+    static Pairs ps; /* large */
+    plat_lock();
+    ps = g_pairs;
+    plat_unlock();
+    char will[40];
+    snprintf(will, sizeof will, "remote/%s/gone", ps.far);
+    /* All computers at the chosen broker; another broker only when the person switches to it. */
+    NetError err = NETERR_UNREACHABLE;
+    MqttClient *c = join(&ps.p[ps.active], client_id, will, &err);
+    g_errors[ps.active] = err;
+    if (!c) return -1;
+    uint64_t start = plat_ms();
+    char key[64];
+    snprintf(key, sizeof key, "paired:%.40s:%d", ps.p[ps.active].b.host[0], ps.p[ps.active].b.port);
+    note_broker(key);
+    static int links_generation = -1;
+    if (links_generation != generation) {
+        links_drop_all(&g_links);
+        links_free(&g_links);
+        links_init(&g_links, &ps, g_mode == MODE_DESK, links_send, links_tell, NULL);
+        links_generation = generation;
+    }
+    g_client = c;
+    g_connected_idx = ps.active;
+    g_mode_dirty = 0;
+    g_links.desk = g_mode == MODE_DESK;
+    bool ok = true;
+    for (int i = 0; ok && i < links_count_topics(&g_links); i++) {
+        char t[40];
+        links_topic(&g_links, i, t);
+        ok = mqtt_subscribe(c, t, 1) == 0;
+    }
+    ok = ok && links_connected(&g_links, plat_ms());
+    if (ok) g_status = NET_UP;
+    while (ok && g_running && g_generation == generation) {
+        if (g_mode_dirty) {
+            g_mode_dirty = 0;
+            ok = links_set_desk(&g_links, g_mode == MODE_DESK);
+        }
+        ok = ok && mqtt_poll(c, 50, links_message, &ok) >= 0 && ok && links_tick(&g_links, plat_ms()) && flush_links();
+        g_ahead = g_links.n ? g_links.l[0].pair.ahead : 0;
+        report();
+    }
+    if (ok) { /* a clean DISCONNECT suppresses the will, so say it ourselves */
+        links_leave(&g_links);
+        mqtt_poll(c, 100, NULL, NULL);
+    }
+    links_disconnected(&g_links);
+    report();
+    g_client = NULL;
+    mqtt_destroy(c);
+    return (int64_t)(plat_ms() - start);
+}
+
+static void net_thread(void) {
     char client_id[16];
-    snprintf(client_id, sizeof client_id, "psv-%06x", (unsigned)(sceKernelGetProcessTimeWide() & 0xFFFFFF));
+    uint8_t rnd[4];
+    seal_random(rnd, sizeof rnd);
+    snprintf(client_id, sizeof client_id, "psv-%02x%02x%02x%02x", rnd[0], rnd[1], rnd[2], rnd[3]);
     Reconnect policy;
     reconnect_init(&policy);
     while (g_running) {
         int generation = g_generation;
-        if (!wifi_up()) {
+        if (!plat_net_up()) {
             g_status = NET_DOWN;
             nap(500, generation);
             continue;
         }
-        lock();
+        plat_lock();
+        bool paired = g_pairs.n > 0;
+        plat_unlock();
+        if (paired) {
+            g_status = NET_CONNECTING;
+            int64_t lasted = paired_session(client_id, generation);
+            g_connected_idx = -1;
+            g_status = NET_DOWN;
+            if (g_running && g_generation == generation)
+                nap((lasted < 0 ? reconnect_after_failure(&policy) : reconnect_after_session(&policy, (uint64_t)lasted)) * 1000, generation);
+            continue;
+        }
+        plat_lock();
         Broker brokers[MAX_BROKERS];
         int n = g_n_brokers, start = g_active;
         memcpy(brokers, g_brokers, sizeof brokers);
-        unlock();
+        plat_unlock();
 
         MqttClient *c = NULL;
         int idx = -1;
@@ -179,8 +354,7 @@ static int net_thread(SceSize args, void *argp) {
                 idx = i;
                 break;
             }
-            MqttError e = c ? mqtt_last_error(c) : MQTT_ERR_TLS;
-            g_errors[i] = e == MQTT_ERR_KEY ? NETERR_KEY : e == MQTT_ERR_TLS ? NETERR_TLS : NETERR_UNREACHABLE;
+            g_errors[i] = why(c);
             mqtt_destroy(c);
             c = NULL;
         }
@@ -191,20 +365,10 @@ static int net_thread(SceSize args, void *argp) {
             continue;
         }
 
-        uint64_t session_start = sceKernelGetProcessTimeWide() / 1000;
+        uint64_t session_start = plat_ms();
         char key[64];
         broker_key(&brokers[idx], key);
-        lock();
-        if (g_broker_key[0] && strcmp(g_broker_key, key)) {
-            /* A different broker: the old one's unread messages and unsent replies
-             * belong to sessions that are gone (the app drops them too). */
-            drop_inbox();
-            outbox_free(&g_outbox);
-            outbox_init(&g_outbox);
-        }
-        memcpy(g_broker_key, key, sizeof key);
-        outbox_requeue_all(&g_outbox); /* anything unacknowledged goes out again */
-        unlock();
+        note_broker(key);
         g_connected_idx = idx; /* after the flush: what follows is this broker's */
         g_mode_dirty = 0;
         const char *mode = mode_str(g_mode);
@@ -237,39 +401,75 @@ static int net_thread(SceSize args, void *argp) {
         g_connected_idx = -1;
         g_status = NET_DOWN;
         if (g_running && g_generation == generation) {
-            uint64_t lasted = sceKernelGetProcessTimeWide() / 1000 - session_start;
+            uint64_t lasted = plat_ms() - session_start;
             nap(reconnect_after_session(&policy, lasted) * 1000, generation);
         }
     }
-    return sceKernelExitDeleteThread(0);
 }
 
 static void copy_brokers(const AppConfig *cfg) {
-    lock();
+    plat_lock();
     memcpy(g_brokers, cfg->brokers, sizeof g_brokers);
     g_n_brokers = cfg->n_brokers;
     g_active = cfg->active < cfg->n_brokers ? cfg->active : 0;
-    unlock();
+    plat_unlock();
 }
 
-void net_start(const AppConfig *cfg, Mode initial_mode) {
-    sceKernelCreateLwMutex(&g_lock, "net_lock", 0, 0, NULL);
+void net_start(const AppConfig *cfg, Mode initial_mode, const Pairs *pairs) {
+    plat_net_init();
     outbox_init(&g_outbox);
-    sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
-    SceNetInitParam param = {g_net_mem, sizeof g_net_mem, 0};
-    sceNetInit(&param);
-    sceNetCtlInit();
     copy_brokers(cfg);
+    g_pairs = *pairs;
     g_mode = initial_mode;
     g_running = 1;
-    g_thread = sceKernelCreateThread("net", net_thread, 0x10000100, 0x10000, 0, 0, NULL);
-    if (g_thread >= 0) sceKernelStartThread(g_thread, 0, NULL);
+    plat_run(0, net_thread);
 }
 
 void net_stop(void) {
     g_running = 0;
-    if (g_thread >= 0) sceKernelWaitThreadEnd(g_thread, NULL, NULL);
-    g_thread = -1;
+    plat_join(0);
+    links_free(&g_links);
+}
+
+void net_set_pairs(const Pairs *pairs) {
+    plat_lock();
+    g_pairs = *pairs;
+    memset(&g_news, 0, sizeof g_news);
+    g_n_shown = g_n_waits = 0;
+    g_ahead = 0;
+    plat_unlock();
+    for (int i = 0; i < MAX_BROKERS; i++) g_errors[i] = NETERR_NONE;
+    g_generation++;
+}
+
+bool net_news(NetNews *out) {
+    plat_lock();
+    *out = g_news;
+    memset(&g_news, 0, sizeof g_news);
+    plat_unlock();
+    return out->pid[0] != 0;
+}
+
+bool net_link(const char *pid, NetLink *out) {
+    bool found = false;
+    plat_lock();
+    for (int i = 0; i < g_n_shown && !found; i++)
+        if (!strcmp(g_shown[i].pid, pid)) *out = g_shown[i], found = true;
+    plat_unlock();
+    return found;
+}
+
+bool net_session_waits(const char *sid) {
+    bool found = false;
+    plat_lock();
+    for (int i = 0; i < g_n_waits && !found; i++) found = !strcmp(g_waits[i], sid);
+    plat_unlock();
+    return found;
+}
+
+int64_t net_time(void) {
+    int64_t t = seal_clock();
+    return t ? t + g_ahead : 0;
 }
 
 void net_set_brokers(const AppConfig *cfg) {

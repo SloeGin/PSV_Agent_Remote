@@ -86,6 +86,10 @@ void vita2d_set_clear_color(unsigned color) {}
 void vita2d_enable_clipping(void) {}
 void vita2d_disable_clipping(void) {}
 NetError net_broker_error(int index) { return NETERR_NONE; }
+bool net_link(const char *pid, NetLink *out) {
+    *out = (NetLink){.state = pid[0] == '0' ? LINK_HERE : pid[0] == '2' ? LINK_BUSY : LINK_AWAY, .by = "Bed"};
+    return pid[0] != '1';
+}
 
 static bool text_is(const char *text, unsigned color) {
     for (int i = 0; i < n_draws; i++)
@@ -170,6 +174,75 @@ static bool rect_is(int x, int y, int w, int h, unsigned color) {
     return false;
 }
 
+static Pairs no_pairs;
+static bool shows(const char *part) {
+    for (int i = 0; i < n_draws; i++)
+        if (strstr(draws[i].text, part)) return true;
+    return false;
+}
+
+static void t_pairing_pages(void) {
+    Model m;
+    model_init(&m, MODE_SOFA);
+    AppConfig cfg;
+    config_defaults(&cfg);
+    static Pairs ps;
+    ps.n = 4;
+    const char *names[] = {"Studio", "Laptop", "Attic", "Cellar"};
+    for (int i = 0; i < 4; i++) snprintf(ps.p[i].pid, sizeof ps.p[i].pid, "%d", i), strcpy(ps.p[i].name, names[i]), strcpy(ps.p[i].b.host[0], i == 1 ? "10.0.0.9" : "10.0.0.2"), ps.p[i].b.n_hosts = 1, ps.p[i].b.port = 1883;
+    SettingsState st = {0};
+    UiView v = {.net=NET_UP, .battery_pct=-1};
+    n_draws = 0;
+    ui_draw_settings(&m, &cfg, &ps, &st, 0, &v, 0);
+    CHECK(shows("Studio") && shows("CONNECTED") && shows("OTHER BROKER") && !shows("SWITCH BROKER") && !shows("Add broker"));
+    st.cursor = 1; /* the one at another broker */
+    n_draws = 0;
+    ui_draw_settings(&m, &cfg, &ps, &st, 0, &v, 0);
+    CHECK(shows("CONNECTED") && shows("SWITCH BROKER"));
+    bool gone = false, busy = false;
+    for (int i = 1; i < 4; i++) {
+        ps.active = i;
+        n_draws = 0;
+        ui_draw_settings(&m, &cfg, &ps, &st, i, &v, 0);
+        gone |= shows("NOT THERE");
+        busy |= shows("IN USE BY Bed");
+    }
+    CHECK(gone && busy);
+    ps.active = st.cursor = 0;
+    n_draws = 0;
+    v.paired = false;
+    ui_draw(&m, &v, 0);
+    CHECK(shows("Pair a computer"));
+    n_draws = 0;
+    v.paired = true;
+    ui_draw(&m, &v, 0);
+    CHECK(shows("No sessions yet") && !shows("Pair a computer"));
+    v.busy_by = "Bed";
+    n_draws = 0;
+    ui_draw(&m, &v, 0);
+    CHECK(shows("in use by Bed"));
+
+    PairView p = {.camera = true};
+    const struct { PairStep step; const char *has; } steps[] = {
+        {PAIR_SCAN, "Use six digits"}, {PAIR_JOIN, "Studio"}, {PAIR_CHECK, "0427"}, {PAIR_SEARCH, "Looking for a computer"},
+        {PAIR_DIGITS, "123 456"}, {PAIR_SURE, "Does Studio say"}, {PAIR_DONE, "Paired with Studio"}, {PAIR_FAILED, "It went wrong"}};
+    strcpy(p.name, "Studio"), strcpy(p.check, "0427"), strcpy(p.digits, "123456");
+    for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
+        p.step = steps[i].step;
+        p.note = p.step == PAIR_FAILED ? "It went wrong" : NULL;
+        n_draws = 0;
+        ui_draw_pairing(&p, NULL, &v, 0);
+        CHECK(shows(steps[i].has));
+        if (!shows(steps[i].has)) fprintf(stderr, "no \"%s\"\n", steps[i].has);
+        for (int k = 0; k < n_draws; k++)
+            if (draws[k].x + draws[k].w > SCREEN_W) {
+                CHECK(false);
+                fprintf(stderr, "too wide: %s\n", draws[k].text);
+            }
+    }
+    model_free(&m);
+}
+
 static void t_app_pages_and_highlighted_agent_popup_are_independent(void) {
     Model m;
     model_init(&m, MODE_SOFA);
@@ -190,8 +263,8 @@ static void t_app_pages_and_highlighted_agent_popup_are_independent(void) {
         CHECK(text_is("AGENT", app) && text_is("REMOTE", app) && text_is("//", app));
         CHECK(rect_is(0, 0, SCREEN_W, SCREEN_H, bg));
         n_draws = 0;
-        ui_draw_settings(&m, &cfg, &settings, -1, &v, 0);
-        CHECK(text_is("AGENT", app) && text_is("+ Add broker", app));
+        ui_draw_settings(&m, &cfg, &no_pairs, &settings, -1, &v, 0);
+        CHECK(text_is("AGENT", app) && text_is("+ Pair a computer", app) && text_is("+ Add broker", app));
         CHECK(text_is("ON", app));
         CHECK(rect_is(0, 0, SCREEN_W, SCREEN_H, bg));
         for (int highlighted = 0; highlighted < 2; highlighted++) {
@@ -204,7 +277,7 @@ static void t_app_pages_and_highlighted_agent_popup_are_independent(void) {
             unsigned brand = highlighted ? RGBA8(0xff,0xff,0xff,255) : RGBA8(0xff,0xb3,0x5c,255);
             unsigned panel = highlighted ? RGBA8(0x1e,0x1f,0x21,255) : RGBA8(0x21,0x1a,0x15,255);
             CHECK(text_is("SUPPORTED", brand));
-            CHECK(rect_is(100, 74, 760, 366, panel)); /* five capability rows */
+            CHECK(rect_is(100, 53, 760, 408, panel)); /* six capability rows */
             CHECK(rect_is(0, 514, SCREEN_W, 30, RGBA8(0x11,0x14,0x0c,255)));
             CHECK(m.cur == current && m.mode == MODE_SOFA);
         }
@@ -558,6 +631,7 @@ static void t_down_hint_band(void) {
 }
 
 int main(void) {
+    RUN(t_pairing_pages);
     RUN(t_quick_hint_band);
     RUN(t_draft_box_draws_thumb);
     RUN(t_queued_box_draws_thumb);

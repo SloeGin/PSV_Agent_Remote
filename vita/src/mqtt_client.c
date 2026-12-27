@@ -3,6 +3,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -14,14 +15,15 @@
 
 #include "MQTTPacket.h"
 #include "psk.h"
+#include "target.h"
 
 #ifdef MQTT_TLS
-#include <mbedtls/ctr_drbg.h>
-#include <mbedtls/error.h>
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
 #include <psa/crypto.h>
-#include <psp2/kernel/rng.h>
+
+#include "seal.h"
+#include "tlscheck.h"
 #endif
 
 #ifdef __vita__
@@ -33,6 +35,7 @@
 #define RBUF_CAP (192 * 1024)
 #define MAX_ACKS 16
 #define IO_TIMEOUT_MS 3000
+#define CERT_TIMEOUT_MS 10000 /* its arithmetic takes a handheld a while */
 
 struct MqttClient {
     int sock;
@@ -51,11 +54,14 @@ struct MqttClient {
     MqttError err;
     bool tls;
     Psk psk;
+    Target *to; /* a paired computer's broker; NULL for one of config.txt */
+    int host;
 #ifdef MQTT_TLS
-    bool tls_ready; /* ssl/conf/drbg initialised and need freeing */
+    bool tls_ready; /* ssl/conf/ca initialised and need freeing */
+    TlsCheck check;
+    mbedtls_x509_crt ca;
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config conf;
-    mbedtls_ctr_drbg_context drbg;
 #endif
 };
 
@@ -139,15 +145,11 @@ static int tls_net_recv(void *ctx, unsigned char *buf, size_t len) {
     return n < 0 ? MBEDTLS_ERR_NET_RECV_FAILED : (int)n;
 }
 
-static int vita_entropy(void *ud, unsigned char *out, size_t len) {
-    (void)ud;
-    return sceKernelGetRandomNumber(out, (SceSize)len) < 0 ? -1 : 0;
-}
-
 static const int PSK_SUITES[] = {
     MBEDTLS_TLS_PSK_WITH_AES_128_GCM_SHA256,
     MBEDTLS_TLS_PSK_WITH_AES_256_GCM_SHA384,
     MBEDTLS_TLS_PSK_WITH_CHACHA20_POLY1305_SHA256,
+    MBEDTLS_TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256, /* the one a computer with Node can use */
     0,
 };
 
@@ -155,44 +157,67 @@ static void tls_free(MqttClient *c) {
     if (!c->tls_ready) return;
     mbedtls_ssl_free(&c->ssl);
     mbedtls_ssl_config_free(&c->conf);
-    mbedtls_ctr_drbg_free(&c->drbg);
+    mbedtls_x509_crt_free(&c->ca);
     c->tls_ready = false;
 }
 
-/* TLS 1.2 PSK handshake on the connected socket. Sets c->err on failure. */
+/* Its own authority and name, by the time the paired computer gave us. A pinned key needs neither. */
+static int tls_use_cert(MqttClient *c) {
+    const Target *t = c->to;
+    if (t->pinned) {
+        mbedtls_ssl_conf_authmode(&c->conf, MBEDTLS_SSL_VERIFY_NONE); /* looked at after the handshake */
+    } else {
+        if (mbedtls_x509_crt_parse(&c->ca, (const unsigned char *)t->ca, strlen(t->ca) + 1)) return -1;
+        mbedtls_ssl_conf_ca_chain(&c->conf, &c->ca, NULL);
+        mbedtls_ssl_conf_authmode(&c->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+        mbedtls_ssl_conf_verify(&c->conf, tls_check, &c->check);
+    }
+    return 0;
+}
+
+/* TLS 1.2 handshake on the connected socket. Sets c->err on failure. */
 static int tls_handshake(MqttClient *c) {
     tls_free(c);
     mbedtls_ssl_init(&c->ssl);
     mbedtls_ssl_config_init(&c->conf);
-    mbedtls_ctr_drbg_init(&c->drbg);
+    mbedtls_x509_crt_init(&c->ca);
     c->tls_ready = true;
     c->err = MQTT_ERR_TLS;
-    static const unsigned char pers[] = "psv-agent-remote";
     if (psa_crypto_init() != PSA_SUCCESS) return -1;
-    if (mbedtls_ctr_drbg_seed(&c->drbg, vita_entropy, NULL, pers, sizeof pers - 1)) return -1;
     if (mbedtls_ssl_config_defaults(&c->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
                                     MBEDTLS_SSL_PRESET_DEFAULT))
         return -1;
     mbedtls_ssl_conf_min_tls_version(&c->conf, MBEDTLS_SSL_VERSION_TLS1_2);
     mbedtls_ssl_conf_max_tls_version(&c->conf, MBEDTLS_SSL_VERSION_TLS1_2);
-    mbedtls_ssl_conf_ciphersuites(&c->conf, PSK_SUITES);
-    mbedtls_ssl_conf_rng(&c->conf, mbedtls_ctr_drbg_random, &c->drbg);
-    if (mbedtls_ssl_conf_psk(&c->conf, c->psk.key, PSK_KEY_LEN, (const unsigned char *)c->psk.identity,
+    mbedtls_ssl_conf_rng(&c->conf, seal_rng, NULL);
+    bool cert = c->to && c->to->how == HOW_CERT;
+    if (cert && tls_use_cert(c)) return -1;
+    if (!cert) mbedtls_ssl_conf_ciphersuites(&c->conf, PSK_SUITES);
+    if (!cert && mbedtls_ssl_conf_psk(&c->conf, c->psk.key, PSK_KEY_LEN, (const unsigned char *)c->psk.identity,
                              strlen(c->psk.identity)))
         return -1;
     if (mbedtls_ssl_setup(&c->ssl, &c->conf)) return -1;
+    if (cert && mbedtls_ssl_set_hostname(&c->ssl, c->to->name[0] ? c->to->name : c->to->host[c->host])) return -1;
     mbedtls_ssl_set_bio(&c->ssl, &c->sock, tls_net_send, tls_net_recv, NULL);
-    uint64_t deadline = mono_ms() + IO_TIMEOUT_MS;
+    uint64_t deadline = mono_ms() + (cert ? CERT_TIMEOUT_MS : IO_TIMEOUT_MS);
     for (;;) {
         int r = mbedtls_ssl_handshake(&c->ssl);
         if (r == 0) break;
         if (r == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
-            c->err = MQTT_ERR_KEY; /* the broker refused us: with PSK that is the key */
+            if (!cert) c->err = MQTT_ERR_KEY; /* the broker refused us: with PSK that is the key */
+            return -1;
+        }
+        if (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
+            c->err = tls_only_dates(mbedtls_ssl_get_verify_result(&c->ssl)) ? MQTT_ERR_DATES : MQTT_ERR_CERT;
             return -1;
         }
         if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) return -1;
         int left = (int)(deadline - mono_ms());
         if (left <= 0 || wait_fd(c->sock, r == MBEDTLS_ERR_SSL_WANT_WRITE, left) <= 0) return -1;
+    }
+    if (cert && c->to->pinned && !tls_pinned(mbedtls_ssl_get_peer_cert(&c->ssl), c->to->pin)) {
+        c->err = MQTT_ERR_CERT;
+        return -1;
     }
     c->err = MQTT_ERR_NONE;
     return 0;
@@ -242,6 +267,44 @@ MqttClient *mqtt_create_tls(const char *host, int port, const char *client_id, c
     (void)client_id;
     return NULL;
 #endif
+}
+
+MqttClient *mqtt_create_for(const Target *t, int host, const char *client_id, int64_t now) {
+    if (host < 0 || host >= t->n_hosts) return NULL;
+#ifndef MQTT_TLS
+    if (t->how != HOW_PLAIN) return NULL;
+#endif
+    MqttClient *c = mqtt_create("0.0.0.0", t->port, client_id); /* looked up when connecting */
+    if (!c) return NULL;
+    c->to = malloc(sizeof *c->to);
+    if (!c->to) {
+        mqtt_destroy(c);
+        return NULL;
+    }
+    *c->to = *t;
+    c->host = host;
+    c->tls = t->how != HOW_PLAIN;
+    c->psk = t->psk;
+#ifdef MQTT_TLS
+    c->check.now = now;
+    c->check.own = seal_clock();
+#else
+    (void)now;
+#endif
+    return c;
+}
+
+static bool look_up(MqttClient *c) {
+    const char *host = c->to->host[c->host];
+    if (inet_pton(AF_INET, host, &c->addr.sin_addr) == 1) return true;
+    struct addrinfo want, *found = NULL;
+    memset(&want, 0, sizeof want);
+    want.ai_family = AF_INET;
+    want.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, NULL, &want, &found) || !found) return false;
+    c->addr.sin_addr = ((struct sockaddr_in *)(void *)found->ai_addr)->sin_addr;
+    freeaddrinfo(found);
+    return true;
 }
 
 MqttError mqtt_last_error(const MqttClient *c) { return c->err; }
@@ -377,6 +440,8 @@ int mqtt_connect(MqttClient *c, const char *will_topic, const char *will_payload
     c->n_acks = 0;
     c->keepalive_s = keepalive_s;
     c->err = MQTT_ERR_UNREACHABLE;
+    c->sock = -1;
+    if (c->to && !look_up(c)) return -1;
     c->sock = socket(AF_INET, SOCK_STREAM, 0);
     if (c->sock < 0) return -1;
 #ifdef SO_NOSIGPIPE
@@ -409,7 +474,11 @@ int mqtt_connect(MqttClient *c, const char *will_topic, const char *will_payload
         data.will.retained = (unsigned char)will_retain;
         data.will.qos = 1;
     }
-    uint8_t buf[512];
+    if (c->to && c->to->user[0]) {
+        data.username.cstring = c->to->user;
+        if (c->to->password[0]) data.password.cstring = c->to->password;
+    }
+    uint8_t buf[512 + 2 * LOGIN_BYTES];
     int len = MQTTSerialize_connect(buf, sizeof buf, &data);
     if (len <= 0 || send_all(c, buf, (size_t)len) < 0) return -1;
 
@@ -420,7 +489,8 @@ int mqtt_connect(MqttClient *c, const char *will_topic, const char *will_payload
         if (got < 0) return -1;
         if (got > 0) {
             /* A TLS broker refusing CONNECT did not accept our identity. */
-            c->err = c->connack_rc == 0 ? MQTT_ERR_NONE : c->tls ? MQTT_ERR_KEY : MQTT_ERR_UNREACHABLE;
+            c->err = c->connack_rc == 0 ? MQTT_ERR_NONE : c->to && (c->connack_rc == 4 || c->connack_rc == 5) ? MQTT_ERR_LOGIN
+                     : c->tls ? MQTT_ERR_KEY : MQTT_ERR_UNREACHABLE;
             return c->connack_rc == 0 ? 0 : -1;
         }
     }
@@ -478,6 +548,10 @@ void mqtt_destroy(MqttClient *c) {
     tls_free(c);
 #endif
     psk_wipe(&c->psk);
+    if (c->to) {
+        memset(c->to, 0, sizeof *c->to);
+        free(c->to);
+    }
     free(c->rbuf);
     free(c);
 }

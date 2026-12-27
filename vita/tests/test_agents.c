@@ -17,14 +17,14 @@ static void t_legacy_and_codex_capabilities(void) {
     status(&m, "claude", "{\"state\":\"idle\"}");
     CHECK(m.s[0].agent == AGENT_CLAUDE && model_reply_idle(&m.s[0]));
     for (int i = 0; i < CAP_COUNT; i++)  /* photo needs an explicit true: older hooks would drop it */
-        CHECK(session_capability(&m.s[0], i) == (i == CAP_PHOTO ? CAP_UNKNOWN : CAP_SUPPORTED));
+        CHECK(session_capability(&m.s[0], i) == (i == CAP_PHOTO || i == CAP_VOICE ? CAP_UNKNOWN : CAP_SUPPORTED));
     status(&m, "codex", "{\"state\":\"running\",\"agent\":\"codex\","
            "\"capabilities\":{\"approval\":true,\"questions\":null,\"reply\":false,\"stop\":true}}");
     Session *s = &m.s[1];
     CHECK(s->agent == AGENT_CODEX && model_reply_working(s));
     CHECK(session_capability(s, CAP_APPROVAL) == CAP_SUPPORTED);
     CHECK(session_capability(s, CAP_QUESTIONS) == CAP_UNKNOWN);
-    CHECK(session_capability(s, CAP_REPLY) == CAP_UNSUPPORTED);
+    CHECK(session_capability(s, CAP_REPLY) == CAP_UNSUPPORTED && session_capability(s, CAP_VOICE) == CAP_UNKNOWN);
     ReplyLayout layout = reply_layout(&s->reply, false, true);
     CHECK(layout.n_rows == 0 && layout.box == RB_NONE); /* 待った! is a quick action */
     CHECK(!reply_square(&s->reply, false, true, 0)); /* so □ has nothing to open */
