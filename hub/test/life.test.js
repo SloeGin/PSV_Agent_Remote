@@ -180,3 +180,10 @@ test("only what runs is copied: no libraries for developing", (t) => {
   const { name } = programOf(source); put("node_modules/typescript/lib.js", "big"); put("node_modules/.package-lock.json", "{}");
   assert.deepEqual(programOf(source).files.sort(), ["node_modules/ws/index.js", "package.json", "src/main.js"]); assert.equal(programOf(source).name, name);
 });
+
+test("an ask says which bot's chat it comes from; without one: null", async (t) => {
+  const dir = folder(t); run(t, dir); await up(dir);
+  const c = await client(t, dir), from = async (headers) => { const h = post(dir, bash("ls"), { headers }); const [a] = await until("the ask", () => c.last.length && c.last); c.release(a.id); await h.closed; await until("no ask", () => !c.last.length); return [a.origin.chat, a.origin.terminal]; };
+  assert.deepEqual(await from({ "x-bot-chat": "bot-group-member-7", "x-pid": "77" }), ["bot-group-member-7", null]);
+  assert.deepEqual(await from({ "x-bot-chat": "", "x-terminal": "t9", "x-pid": "78" }), [null, "t9"]);
+});

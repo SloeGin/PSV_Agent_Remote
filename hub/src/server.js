@@ -117,7 +117,7 @@ export function createServer({ desk, claude, listen, control, sessions, tokens, 
       if (!event || retiring) return nothing();
       const who = from(req);
       /** @type {import("./ask.d.ts").Ask | null} */ let ask = null;
-      try { ask = claudeAsk(event, { terminal: String(req.headers["x-terminal"] ?? "") || null, pid: who.pid }); } catch { /* not as expected */ }
+      try { ask = claudeAsk(event, { terminal: String(req.headers["x-terminal"] ?? "") || null, chat: String(req.headers["x-bot-chat"] ?? "") || null, pid: who.pid }); } catch { /* not as expected */ }
       if (!ask) return nothing();
       claude.asks(event, who);
       if (desk.where(ask) === null) return nothing();

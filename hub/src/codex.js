@@ -35,7 +35,7 @@ export function codexAsk(r, { terminal, now = Date.now() }) {
   const room = new Room();
   /** @type {Ask} */
   const ask = {
-    id: crypto.randomUUID(), at: "office", kind: "approval", app: "codex", tool: r.method === COMMAND ? "Bash" : "question", origin: { terminal, pid: null, cwd: String(p.cwd ?? ""), session: String(p.threadId ?? "") },
+    id: crypto.randomUUID(), at: "office", kind: "approval", app: "codex", tool: r.method === COMMAND ? "Bash" : "question", origin: { terminal, chat: null, pid: null, cwd: String(p.cwd ?? ""), session: String(p.threadId ?? "") },
     runs: [], says: "", more: [], rules: [], cut: false, choices: [], questions: [],
     until: now + (Number.isSafeInteger(p.autoResolutionMs) && p.autoResolutionMs > 0 ? p.autoResolutionMs : DAY_MS),
   };

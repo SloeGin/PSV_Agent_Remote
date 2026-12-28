@@ -13,7 +13,7 @@ test("a command: what runs, the agent's words and every other parameter are apar
   assert.deepEqual(a.runs, [{ label: "command", text: "npm test\nrm x" }]);
   assert.equal(a.says, "Run the tests");
   assert.deepEqual(a.more, [{ name: "dangerouslyDisableSandbox", value: "true" }, { name: "run_in_background", value: "true" }]);
-  assert.deepEqual(a.origin, { terminal: "t1", pid: 42, cwd: "/work", session: "s1" });
+  assert.deepEqual(a.origin, { terminal: "t1", chat: null, pid: 42, cwd: "/work", session: "s1" });
   assert.deepEqual([a.kind, a.app, a.cut, a.until, a.last, a.choices], ["approval", "claude-code", false, 121_000, 241_000, ["allow", "deny", "deny_note", "deny_stop"]]);
   assert.notEqual(a.id, ask("Bash", { command: "npm test" }).id);
 });

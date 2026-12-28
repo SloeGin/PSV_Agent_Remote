@@ -14,7 +14,7 @@ test("a command as an ask", () => {
   assert.deepEqual([a.kind, a.app, a.runs, a.says], ["approval", "codex", [{ label: "command", text: "npm i" }], "Needs the packages"]);
   assert.deepEqual(a.choices, ["allow", "allow_session", "deny_stop"]);
   assert.deepEqual(a.rules, [{ kind: "rule", text: "npm i" }]);
-  assert.deepEqual(a.origin, { terminal: "t-1", pid: null, cwd: "/w", session: "th1" });
+  assert.deepEqual(a.origin, { terminal: "t-1", chat: null, pid: null, cwd: "/w", session: "th1" });
   assert.deepEqual(a.more, [{ name: "cwd", value: "/w" }]);
   assert.deepEqual(codexAsk(command(5, { availableDecisions: undefined }), FROM).choices, ["allow", "deny", "deny_stop"]);
   assert.deepEqual(codexAsk(command(5, { additionalPermissions: { network: true } }), FROM).more[1], { name: "additionalPermissions", value: '{\n  "network": true\n}' });

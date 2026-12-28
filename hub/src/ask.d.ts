@@ -22,8 +22,8 @@ export interface Ask {
   app: "claude-code" | "codex";
   /** The name of the tool that asks. */
   tool: string;
-  /** pid: the agent's process. terminal: what its environment says, which a program it starts inherits. */
-  origin: { terminal: string | null; pid: number | null; cwd: string; session: string };
+  /** pid: the agent's process. terminal, and chat of a bot: what its environment says, which a program it starts inherits. */
+  origin: { terminal: string | null; chat: string | null; pid: number | null; cwd: string; session: string };
   /** What will be done: the command, or the file and its change. */
   runs: { label: string; text: string }[];
   /** The agent's own words about it. */

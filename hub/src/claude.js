@@ -48,15 +48,15 @@ function questionsOf(input, room) {
   return room.cut ? null : out;
 }
 
-/** @param {any} e the hook's event @param {{ terminal: string | null, pid: number | null, now?: number }} from @returns {Ask | null} */
-export function claudeAsk(e, { terminal, pid, now = Date.now() }) {
+/** @param {any} e the hook's event @param {{ terminal: string | null, chat?: string | null, pid: number | null, now?: number }} from @returns {Ask | null} */
+export function claudeAsk(e, { terminal, chat = null, pid, now = Date.now() }) {
   const input = e?.tool_input;
   if (!input || typeof input !== "object" || typeof e.tool_name !== "string") return null;
   const room = new Room();
   /** @type {Ask} */
   const ask = {
     id: crypto.randomUUID(), at: "office", kind: "approval", app: "claude-code", tool: visible(e.tool_name).slice(0, 60),
-    origin: { terminal, pid, cwd: String(e.cwd ?? ""), session: String(e.session_id ?? "") },
+    origin: { terminal, chat, pid, cwd: String(e.cwd ?? ""), session: String(e.session_id ?? "") },
     runs: [], says: "", more: [], rules: [], cut: false, choices: [], questions: [], until: now + WAIT_MS, last: now + HOLD_MS,
   };
   if (e.tool_name === "AskUserQuestion") {
