@@ -17,7 +17,7 @@ test('the hub, the broker, the remote, voice and the sessions', () => {
 test('what is wrong is said, with what to do', () => {
   assert.match(says({ hub: 'old' }, 'hub'), /update the extension/); assert.match(says({ hub: 'stopped' }, 'hub'), /Connect/); assert.match(says({ hub: 'failed' }, 'hub'), /Logs/);
   const v = VIEW(); assert.match(says({ hub: 'up', view: { ...v, state: { ...v.state, broker: 'down', why: 'login' } } }, 'broker'), /password/); assert.equal(says({ hub: 'up', view: { ...v, broker: null } }, 'broker'), 'not set');
-  const off = { hub: 'up', view: VIEW({ on: false }), sessions: [] }; assert.match(says(off, 'remote'), /not handled/); assert.match(find(buildTree(off), 'remote').tooltip, /Shin Azabu/); assert.equal(find(buildTree(off), 'voice'), undefined); assert.match(find(buildTree(off), 'sessions:none').label, /once the hub/);
+  const off = { hub: 'up', view: VIEW({ on: false }), sessions: [] }; assert.match(says(off, 'remote'), /not handled/); assert.match(find(buildTree(off), 'remote').tooltip, /agent-remote setup/); assert.equal(find(buildTree(off), 'voice'), undefined); assert.match(find(buildTree(off), 'sessions:none').label, /once the hub/);
 });
 test('nothing is redrawn when nothing changed', () => {
   let fired = 0; const p = makeProvider({ EventEmitter: class { fire() { fired++; } }, TreeItem: class { constructor(l, s) { this.label = l; this.state = s; } }, TreeItemCollapsibleState: { None: 0, Expanded: 2 }, ThemeIcon: class {}, ThemeColor: class {} });
@@ -26,5 +26,5 @@ test('nothing is redrawn when nothing changed', () => {
 test('package: every command has a handler, and nothing of Python, Kiro or the broker is left in the settings', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')), source = fs.readFileSync(path.join(__dirname, '../src/extension.js'), 'utf8');
   for (const { command } of pkg.contributes.commands) assert.match(source, new RegExp(`\\b${command.split('.')[1]}:`)); for (const m of Object.values(pkg.contributes.menus).flat()) assert.ok(pkg.contributes.commands.some((c) => c.command === m.command));
-  assert.deepEqual(Object.keys(pkg.contributes.configuration.properties), ['psvAgentRemote.autoStart']); assert.match(pkg.contributes.configuration.properties['psvAgentRemote.autoStart'].markdownDescription, /Settings → Remote/);
+  assert.deepEqual(Object.keys(pkg.contributes.configuration.properties), ['psvAgentRemote.autoStart']); assert.match(pkg.contributes.configuration.properties['psvAgentRemote.autoStart'].markdownDescription, /agent-remote setup/);
 });

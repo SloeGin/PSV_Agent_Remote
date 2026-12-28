@@ -13,7 +13,7 @@ async function until(what, fn) {
 async function run() {
   const home = process.env.PSV_TEST_HOME;
   assert(home, 'a home of its own is required');
-  process.env.HOME = home; process.env.SHINAZABU_HUB_DIR = path.join(home, 'hub');
+  process.env.HOME = home; process.env.AGENT_REMOTE_DIR = path.join(home, 'hub');
   const extension = vscode.extensions.getExtension('psv-agent-remote.psv-agent-remote');
   const api = await extension.activate();
   assert.equal(api.getStatus().hub, 'disabled', 'auto start is off here');

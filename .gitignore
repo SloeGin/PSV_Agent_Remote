@@ -45,3 +45,5 @@ psk.txt
 /vita/tests/build/
 
 /vita/tests/remote_host
+
+/hub/node_modules/

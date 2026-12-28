@@ -64,7 +64,7 @@ test_mqtt: test_mqtt.c $(MQTT_SRCS) mqttpacket.a test.h
 	$(CC) $(CFLAGS) -o $@ $< $(MQTT_SRCS) mqttpacket.a $(LDFLAGS)
 
 # The app's network code as a program for this computer: hub/test/vita-chain.test.js of the office
-# speaks with it (SHINAZABU_VITA_HOST=<this file>).
+# speaks with it (AGENT_REMOTE_VITA_HOST=<this file>).
 HOST_SRCS = remote_host.c plat_host.c ../src/net.c ../src/mqtt_client.c ../src/outbox.c ../src/reconnect.c \
 	../src/config.c ../src/protocol.c ../src/photo.c ../src/model.c ../src/reply.c ../src/pairing.c ../src/scan.c $(SEALED_SRCS)
 remote_host: $(HOST_SRCS) $(wildcard ../src/*.h) $(VENDOR_OBJS) mqttpacket.a quirc.a $(MBED_LIBS)

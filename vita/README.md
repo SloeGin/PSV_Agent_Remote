@@ -21,11 +21,11 @@ make -C vita/tests                                        # prints ALL PASS when
 make -C vita/tests mqtt_smoke && vita/tests/mqtt_smoke    # talks to a real broker (MQTT_HOST)
 ```
 
-`remote_host` is the app without its screen; Shin Azabu's hub is tested with it. In `hub/` of a Shin Azabu checkout, with Docker running:
+`remote_host` is the app without its screen; the hub is tested with it, with Docker running (`npm --prefix hub ci` once):
 
 ```bash
 make -C vita/tests remote_host
-SHINAZABU_VITA_HOST=$PWD/vita/tests/remote_host node --test <ShinAzabu>/hub/test/vita-chain.test.js
+AGENT_REMOTE_VITA_HOST=$PWD/vita/tests/remote_host node --test hub/test/vita-chain.test.js
 ```
 
 ## Files on the Vita
@@ -34,7 +34,7 @@ Everything lives in `ux0:data/psv_agent_remote/`:
 
 - `config.txt`: settings and the broker list, also editable from the Settings page (START). A plaintext broker is written `broker=IP[:port]` (port 1883 by default), an encrypted one `broker=tls://IP[:port]` (port 8883 by default).
 - `pairs.txt`: the paired computers with their keys and the broker's login. Keep it to yourself; without it, pair again.
-- `psk.txt`: the pre-shared key for `tls://` brokers, one line `<identity>:<64 hex digits>`, created by `tools/psk_pair.py`.
+- `psk.txt`: the pre-shared key for `tls://` brokers, one line `<identity>:<64 hex digits>`, for a broker that is used without pairing.
 
 Versions before the rename used `ux0:data/psv_claude_remote/`; the app moves that folder on first start.
 

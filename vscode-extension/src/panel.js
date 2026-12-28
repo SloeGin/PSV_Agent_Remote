@@ -28,7 +28,7 @@ function connection({ hub, view }) {
       : state.broker === 'up' ? row('broker', 'Broker', 'connected', 'pass', OK, `${broker.host}:${broker.port}`)
         : row('broker', 'Broker', WHY[state.why] || 'connecting…', 'error', BAD, `${broker.host}:${broker.port}`));
     children.push(row('remote', 'Remote', !on ? 'not handled by the hub' : state.online ? `online · ${state.mode}` : 'offline',
-      'device-mobile', on && state.online ? OK : undefined, on ? undefined : 'Turn it on in Shin Azabu: Settings → Remote.'));
+      'device-mobile', on && state.online ? OK : undefined, on ? undefined : 'Turn it on in a terminal: agent-remote setup.'));
     if (on) children.push(row('voice', 'Voice', !voice.on ? 'off' : voiceState.state === 'active' ? 'written down on this computer'
       : voiceState.by ? `written down by ${voiceState.by}` : VOICE_WHY[voiceState.why] || 'off', voiceState.state === 'active' ? 'mic-filled' : 'mic',
     voiceState.state === 'active' ? OK : undefined));

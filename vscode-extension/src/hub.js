@@ -1,5 +1,5 @@
 'use strict';
-// This window's line to the hub, the background program that carries requests between the agents, Shin Azabu and the
+// This window's line to the hub, the background program that carries requests between the agents, other apps and the
 // remote. Whoever needs it first starts it; it goes on when VS Code is closed.
 
 const fs = require('node:fs');

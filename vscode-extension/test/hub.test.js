@@ -8,12 +8,12 @@ const path = require('node:path');
 const { Hub } = require('../src/hub');
 
 const SOURCE = path.join(__dirname, '../runtime/hub');
-const READY = fs.existsSync(path.join(SOURCE, 'FROM')) ? false : 'run: node scripts/prepare_hub.mjs <azabu-office>';
+const READY = fs.existsSync(path.join(SOURCE, 'FROM')) ? false : 'run: node scripts/prepare_hub.mjs';
 const until = async (what, fn) => { for (const end = Date.now() + 8000; Date.now() < end;) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 25)); } throw new Error(`waited for ${what}`); };
 /** A hub folder of its own; what is started there is ended by its pid. */
 function place(t) {
   const home = fs.mkdtempSync(path.join(fs.realpathSync('/tmp'), 'ph-')), dir = path.join(home, 'hub');
-  const env = { HOME: home, PATH: process.env.PATH, SHINAZABU_HUB_DIR: dir };
+  const env = { HOME: home, PATH: process.env.PATH, AGENT_REMOTE_DIR: dir };
   const all = [], open = (more = {}) => { const seen = []; const hub = new Hub({ source: SOURCE, env, status: (s) => seen.push(s), log() {}, againMs: 200, ...more }); all.push(hub); return Object.assign(hub, { seen, last: () => seen.at(-1) }); };
   t.after(async () => { for (const h of all) h.close(); try {   // a window that is open would start it again
  for (const pid of execFileSync('pgrep', ['-f', `${dir}/[0-9]`]).toString().trim().split('\n')) process.kill(Number(pid)); } catch { /* none */ } await new Promise((r) => setTimeout(r, 600)); fs.rmSync(home, { recursive: true, force: true }); });

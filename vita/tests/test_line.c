@@ -28,7 +28,7 @@ static void fixed(void *out, size_t n) { memcpy(out, g_next, n); }
 static const char *str(const cJSON *o, const char *k) { return cJSON_GetObjectItem(o, k)->valuestring; }
 
 int main(void) {
-    char *text = slurp("remote-vectors.json");
+    char *text = slurp("../../docs/remote-vectors.json");
     CHECK(text != NULL);
     cJSON *v = cJSON_Parse(text);
     CHECK(v != NULL);
